@@ -10,6 +10,7 @@ import com.plataformaempleo.api.shared.domain.model.AuditAction;
 import com.plataformaempleo.api.vacancy.domain.model.Vacancy;
 import com.plataformaempleo.api.vacancy.domain.port.out.VacancyRepository;
 import com.plataformaempleo.common.domain.DomainException;
+import com.plataformaempleo.common.domain.RequirementSpec.Assessment;
 import java.time.Clock;
 import java.util.Comparator;
 import java.util.List;
@@ -39,7 +40,7 @@ public class RankingService {
         requireOwnVacancy(actor, vacancyId);
         List<RankingResult> shared = results.findSharedByVacancy(vacancyId, provider);
         List<RankingResult> analyzed = shared.stream().filter(RankingResult::analyzed)
-                .sorted(Comparator.comparing(RankingResult::overallScore).reversed()
+                .sorted(Comparator.comparing(RankingResult::overallScore, Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(RankingResult::appliedAt).thenComparing(RankingResult::applicationId))
                 .toList();
         return new Ranking(analyzed, shared.size(),
@@ -52,9 +53,7 @@ public class RankingService {
     @Transactional
     public void decide(Actor actor, UUID vacancyId, UUID applicationId, RankingResult.Decision decision) {
         Vacancy vacancy = requireOwnVacancy(actor, vacancyId);
-        results.findSharedByVacancy(vacancyId, provider).stream()
-                .filter(r -> r.applicationId().equals(applicationId) && r.analyzed()).findFirst()
-                .orElseThrow(() -> new DomainException("ranking.result.not-found", "El resultado no está disponible"));
+        requireSharedResult(vacancyId, applicationId);
         results.saveDecision(applicationId, decision, actor.userId(), clock.instant());
         AuditAction action = decision == null ? AuditAction.REVIEW_CLEARED : switch (decision) {
             case preseleccionado -> AuditAction.REVIEW_PRESELECTED;
@@ -62,6 +61,26 @@ public class RankingService {
             case descartado -> AuditAction.REVIEW_REJECTED;
         };
         audit.record(actor, action, applicationId, vacancy.content().title());
+    }
+
+    @Transactional
+    public void review(Actor actor, UUID vacancyId, UUID applicationId, String criterion, Assessment assessment, String note) {
+        requireOwnVacancy(actor, vacancyId);
+        UUID requestId = requireSharedResult(vacancyId, applicationId);
+        if (!results.addReview(requestId, criterion, assessment, note.strip(), actor.userId(), clock.instant())) {
+            throw new DomainException("ranking.result.not-found", "El criterio no está disponible");
+        }
+    }
+
+    @Transactional
+    public List<RankingResult.Review> history(Actor actor, UUID vacancyId, UUID applicationId) {
+        Vacancy vacancy = requireOwnVacancy(actor, vacancyId);
+        return results.history(requireSharedResult(vacancyId, applicationId), applicationId, vacancy.companyId());
+    }
+
+    private UUID requireSharedResult(UUID vacancyId, UUID applicationId) {
+        return results.sharedResult(vacancyId, applicationId, provider)
+                .orElseThrow(() -> new DomainException("ranking.result.not-found", "El resultado no está disponible"));
     }
 
     private Vacancy requireOwnVacancy(Actor actor, UUID vacancyId) {

@@ -2,7 +2,15 @@ import { apiRequest } from '@/lib/http'
 
 export type Modality = 'PRESENCIAL' | 'HIBRIDO' | 'REMOTO'
 export type VacancyStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED'
-export type CriterionKind = 'YES_NO' | 'CHOICE'
+export type CriterionKind = 'YES_NO' | 'CHOICE' | 'REQUIREMENT'
+export interface RequirementSpec {
+  description: string
+  competencyType: 'TECHNICAL' | 'EXPERIENCE' | 'EDUCATION' | 'CERTIFICATION' | 'LANGUAGE' | 'OTHER'
+  required: boolean
+  weight: number
+  evidenceRequired: string
+  minimumMonths: number | null
+}
 
 export interface OfferDetails {
   contractType: 'INDEFINITE' | 'FIXED_TERM' | 'SERVICES' | 'INTERNSHIP' | 'OTHER' | null
@@ -27,6 +35,7 @@ export interface Criterion {
   question: string
   kind: CriterionKind
   options: string[]
+  requirement?: RequirementSpec | null
 }
 
 /** Lo que la empresa edita. Las claves de los criterios las asigna la API. */
@@ -36,7 +45,7 @@ export interface VacancyInput {
   description: string
   location: string
   modality: Modality
-  criteria: { label: string; question: string; kind: CriterionKind; options?: string[] }[]
+  criteria: { label: string; question: string; kind: CriterionKind; options?: string[]; requirement?: RequirementSpec }[]
 }
 
 export interface CompanyVacancy {
@@ -61,7 +70,32 @@ export interface PublicVacancySummary {
   location: string
   modality: Modality
   publishedAt: string
+  contractType?: OfferDetails['contractType']
+  workSchedule?: OfferDetails['workSchedule']
+  experienceLevel?: string | null
+  salaryMin?: number | null
+  salaryMax?: number | null
+  currency?: string | null
+  salaryPeriod?: OfferDetails['salaryPeriod']
 }
+
+export interface PublicVacancySearch {
+  q?: string
+  ubicacion?: string
+  modalidad?: Modality
+  contrato?: NonNullable<OfferDetails['contractType']>
+  experiencia?: string
+  desde?: string
+  moneda?: string
+  periodo?: NonNullable<OfferDetails['salaryPeriod']>
+  salarioMin?: string
+  salarioMax?: string
+  orden: 'RECIENTES' | 'ANTIGUAS' | 'TITULO'
+  pagina: number
+  tamano: number
+}
+
+export type PublicVacancyPage = { items: PublicVacancySummary[]; total: number }
 
 export interface PublicVacancy extends PublicVacancySummary {
   offer?: OfferDetails | null
@@ -84,5 +118,16 @@ export const companyVacancies = {
 /** Vacantes publicadas: no necesitan sesión. */
 export const publicVacancies = {
   list: () => apiRequest<PublicVacancySummary[]>('/vacancies'),
+  search: async (filters: PublicVacancySearch): Promise<PublicVacancyPage> => {
+    const params = new URLSearchParams()
+    Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)) })
+    let total: number | null = null
+    const items = await apiRequest<PublicVacancySummary[]>(`/vacancies?${params}`, { onResponse: (response) => {
+      const value = response.headers.get('X-Total-Count')
+      if (value !== null && /^\d+$/.test(value)) total = Number(value)
+    } })
+    if (total === null || !Number.isSafeInteger(total) || total < 0) throw new Error('La API no devolvió el total de resultados.')
+    return { items, total }
+  },
   get: (id: string) => apiRequest<PublicVacancy>(`/vacancies/${id}`),
 }

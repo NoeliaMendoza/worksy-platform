@@ -11,6 +11,8 @@ import { navigate } from '@/lib/router'
 import { useResource } from '@/lib/use-resource'
 import { rankingApi, type RankingResponse } from './api'
 import { RankingView } from './ranking-view'
+import { assessmentOutcome } from './labels'
+import { CandidateReview } from './candidate-review'
 import type { Decision, VacancyRanking } from './types'
 import type { RankingState } from './use-vacancy-ranking'
 
@@ -22,7 +24,7 @@ function toView(v: CompanyVacancy, company: string, results: RankingResponse): V
       title: { lead: words.slice(0, -1).join(' '), emphasis: words.at(-1) ?? v.title },
       company, location: v.location, modality: modalityLabel[v.modality],
       publishedLabel: v.publishedAt ? `Publicada el ${formatDate(v.publishedAt)}` : 'Sin publicar',
-      criteria: v.criteria.map((c) => ({ id: c.key, label: c.label, question: c.question })),
+      criteria: v.criteria.map((c) => ({ id: c.key, label: c.label, question: c.question, requirement: c.requirement })),
       modelVersion: [...new Set(results.candidates.map((c) => c.modelVersion).filter(Boolean))].join(', ') || 'sin asignar',
       analyzedLabel: `${results.candidates.length} CV analizados`,
     },
@@ -30,13 +32,16 @@ function toView(v: CompanyVacancy, company: string, results: RankingResponse): V
       id: c.applicationId, rank: i + 1, fullName: c.fullName || c.email,
       headline: c.status === 'NEEDS_REVIEW' ? 'Análisis con dudas: revisa el CV' : c.headline || 'CV analizado',
       location: c.location || '', receivedLabel: `Recibido el ${formatDate(c.appliedAt)}`,
-      score: Math.round(c.overallScore * 100),
+      score: c.overallScore === null ? null : Math.round(c.overallScore * 100),
+      formulaVersion: c.formulaVersion, coverage: c.evidenceCoverage, requiredPending: c.requiredPending,
+      model: [c.provider, c.modelVersion].filter(Boolean).join(' · '), evaluatedAt: c.evaluatedAt,
       confidence: c.confidence >= 0.8 ? 'alta' : c.confidence >= 0.6 ? 'media' : 'baja',
       answers: c.answers.map((a) => ({
         criterionId: a.criterionId, answer: a.answer || 'Sin respuesta',
-        outcome: a.score === 1 ? 'cumple' : a.score === 0 ? 'no_cumple' : 'parcial',
+        outcome: a.assessment ? assessmentOutcome[a.assessment] : a.score === 1 ? 'cumple' : a.score === 0 ? 'no_cumple' : a.score === null ? 'sin_evidencia' : 'parcial',
+        probability: a.probability,
         evidence: '', evidenceUnavailable: true,
-        evidenceDetails: a.evidence?.method === 'label-terms-v1' ? a.evidence : null,
+        evidenceDetails: a.evidence && ['label-terms-v1', 'criterion-passages-v2'].includes(a.evidence.method) ? a.evidence : null,
       })),
       decision: c.decision,
     })),
@@ -136,6 +141,7 @@ export function RealRankingPage({ id }: { id: string }) {
         </div>
       )}
       <RankingView state={ranking} onRetry={retry} onDecide={decide} decisionsDisabled={saving} empty={empty}
+        renderReview={(c, criteria) => <CandidateReview token={token} vacancyId={id} candidate={c} criteria={criteria} />}
         onOpenCv={(applicationId) => void openCv(applicationId)} openingCvId={openingCvId} />
     </>
   )

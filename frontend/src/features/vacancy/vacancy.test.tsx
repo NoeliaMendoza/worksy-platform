@@ -234,6 +234,7 @@ describe('Ranking conectado', () => {
     let decision: string | null = null
     let revoked = false
     routes({
+      'GET /api/v1/companies/me/vacancies/v-1/ranking/a-1/reviews': () => json(200, []),
       'GET /api/v1/companies/me/vacancies/v-1': () => json(200, vacancy({ status: 'PUBLISHED' })),
       'GET /api/v1/companies/me': () => json(200, { name: 'Andina Cargo' }),
       'GET /api/v1/companies/me/vacancies/v-1/ranking': () =>
@@ -249,6 +250,40 @@ describe('Ranking conectado', () => {
       },
     })
   }
+
+  it('muestra incertidumbre, guarda una valoración humana y vuelve a leer su autor', async () => {
+    const base = '/api/v1/companies/me/vacancies/v-1'
+    const human: object[] = []
+    const spec = { description: 'Construir servicios', competencyType: 'TECHNICAL' as const,
+      required: true, weight: 2, evidenceRequired: 'Una tarea documentada', minimumMonths: null }
+    routes({
+      [`GET ${base}`]: () => json(200, vacancy({criteria: [{...vacancy().criteria[0]!, kind: 'REQUIREMENT', requirement: spec }]})),
+      'GET /api/v1/companies/me': () => json(200, { name: 'Empresa sintética' }),
+      [`GET ${base}/ranking`]: () => json(200, { received: 1, pending: 0, failed: 0, notRequested: 0, candidates: [{
+        ...candidate, overallScore: null, evidenceCoverage: 0, requiredPending: 1, formulaVersion: 'requirements-v2',
+        answers: [{criterionId: 'q1', assessment: 'UNKNOWN', answer: 'Sin evidencia suficiente', score: null, probability: 0.72 }],
+      }]}),
+      [`GET ${base}/ranking/a-1/reviews`]: () => json(200, human),
+      [`POST ${base}/ranking/a-1/criteria/q1/reviews`]: (init) => {
+        const body = JSON.parse(String(init?.body))
+        expect(body.assessment).toBe('PARTIAL')
+        human.push({kind: 'CRITERION', criterionId: 'q1', value: body.assessment, note: body.note,
+          reviewerId: 'u1', reviewerEmail: 'equipo@ejemplo.test', at: '2026-12-01T10:00:00Z'})
+        return new Response(null, {status: 204})
+      },
+    })
+    const user = userEvent.setup()
+    render(withRecruiter(<VacancyRankingPage id="v-1" />))
+    expect(await screen.findByText('Sin puntuación')).toBeVisible()
+    expect(screen.getByText(/Obligatorios pendientes 1/)).toBeVisible()
+    await user.click(screen.getByRole('button', {name:'Ver evidencia'}))
+    await user.selectOptions(screen.getByLabelText('Tu valoración'), 'PARTIAL')
+    await user.type(screen.getByLabelText('Justificación'), 'Confirmar el alcance en entrevista.')
+    await user.click(screen.getByRole('button', {name:'Guardar valoración'}))
+    expect(await screen.findByText('Confirmar el alcance en entrevista.')).toBeVisible()
+    expect(screen.getByText(/equipo@ejemplo.test/)).toBeVisible()
+    expect(screen.getByText('Sin puntuación')).toBeVisible()
+  })
 
   it('actualiza al terminar el análisis y deja de consultar cuando no hay pendientes', async () => {
     let requests = 0
@@ -340,7 +375,7 @@ describe('Vacantes públicas sin sesión', () => {
     const summary = { id: 'v-9', title: 'Analista de datos', companyName: 'Pacífico Retail', location: 'Remoto', modality: 'REMOTO', publishedAt: '2026-11-10T11:00:00Z' }
     routes({
       'POST /api/v1/auth/refresh': () => json(401, { code: 'auth.refresh.invalid' }),
-      'GET /api/v1/vacancies': () => json(200, [summary]),
+      'GET /api/v1/vacancies?orden=RECIENTES&pagina=1&tamano=12': () => new Response(JSON.stringify([summary]), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Total-Count': '1' } }),
       'GET /api/v1/vacancies/v-9': () =>
         json(200, { ...summary, description: 'Análisis de ventas.', criteria: [{ key: 'q1', label: 'SQL', question: '¿Usa SQL a diario?', kind: 'YES_NO', options: ['Sí', 'No'] }] }),
     })
@@ -348,7 +383,7 @@ describe('Vacantes públicas sin sesión', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Vacantes abiertas' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Encuentra tu próxima oportunidad' })).toBeInTheDocument()
     await user.click(await screen.findByRole('link', { name: /Analista de datos/ }))
     expect(await screen.findByText('Análisis de ventas.')).toBeInTheDocument()
     expect(screen.queryByText('¿Usa SQL a diario?')).not.toBeInTheDocument()

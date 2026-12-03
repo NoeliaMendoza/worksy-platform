@@ -13,8 +13,8 @@ export function useUnreadMessages(token: string, enabled: boolean): number {
   useEffect(() => {
     if (!enabled) return
     let active = true
-    messagesApi.inbox(token).then(
-      (list) => active && setUnread(list.reduce((sum, c) => sum + c.unread, 0)),
+    messagesApi.unreadCount(token).then(
+      (count) => active && setUnread(count.unread),
       () => undefined,
     )
     return () => {

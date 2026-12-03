@@ -28,14 +28,15 @@ const json = (status: number, body: unknown) =>
 /** Respuestas por "MÉTODO ruta"; una función permite cambiar la respuesta entre llamadas. */
 function routes(handlers: Record<string, (init?: RequestInit) => Response>) {
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-    const key = `${init?.method ?? 'GET'} ${url}`
+    // Se compara sin la parte de consulta (?q=, ?after=…): las pruebas que la necesitan la revisan aparte.
+    const key = `${init?.method ?? 'GET'} ${url.split('?')[0]}`
     const handler = Object.entries(handlers).find(([k]) => key.endsWith(k))?.[1]
     return Promise.resolve(handler ? handler(init) : new Response(null, { status: 404 }))
   })
 }
 
 const calls = (suffix: string) =>
-  fetchMock.mock.calls.filter(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${url}`.endsWith(suffix))
+  fetchMock.mock.calls.filter(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${(url as string).split('?')[0]}`.endsWith(suffix))
 
 function renderPage(role: Role, applicationId?: string) {
   const value: AuthContextValue = {
@@ -76,19 +77,18 @@ const conversation = {
 
 const fromCompany = {
   id: 'm-1', applicationId: 'app-1', body: 'Hola Ana, ¿podemos hablar el lunes?',
-  sentAt: '2026-11-15T14:00:00Z', fromCandidate: false, mine: true,
+  sentAt: '2026-11-15T14:00:00Z', fromCandidate: false, mine: true, cursor: 'c-1',
 }
 const fromAna = {
   id: 'm-2', applicationId: 'app-1', body: 'Sí, el lunes a las 10.',
-  sentAt: '2026-11-15T15:00:00Z', fromCandidate: true, mine: false,
+  sentAt: '2026-11-15T15:00:00Z', fromCandidate: true, mine: false, cursor: 'c-2',
 }
 
 describe('MessagesPage', () => {
   it('la persona candidata sin mensajes ve cómo funcionan', async () => {
     routes({ 'GET /api/v1/conversations': () => json(200, []) })
     renderPage('CANDIDATE')
-    expect(await screen.findByText('Aún no tienes mensajes')).toBeInTheDocument()
-    expect(screen.getByText(/Cuando una empresa te escriba/)).toBeInTheDocument()
+    expect(await screen.findByText(/Todavía no hay conversaciones. Las empresas te escriben aquí/)).toBeInTheDocument()
   })
 
   it('la empresa ve la bandeja, abre la conversación, la marca como leída y responde', async () => {
@@ -109,13 +109,15 @@ describe('MessagesPage', () => {
 
     const log = await screen.findByRole('log', { name: 'Mensajes con ana@ejemplo.test' })
     expect(within(log).getByText('Hola Ana, ¿podemos hablar el lunes?')).toBeInTheDocument()
-    expect(within(log).getByText('ana@ejemplo.test:')).toHaveClass('sr-only')
+    expect(within(log).getByText('La otra persona:')).toHaveClass('sr-only')
+    // Leído hasta el último mensaje de la otra persona que está en pantalla (no «hasta ahora»).
     await waitFor(() => expect(calls('POST /api/v1/applications/app-1/messages/read')).toHaveLength(1))
+    expect(JSON.parse((calls('POST /api/v1/applications/app-1/messages/read')[0]![1] as RequestInit).body as string)).toEqual({ upToMessageId: 'm-2' })
 
     await user.type(screen.getByLabelText('Escribe un mensaje'), 'Perfecto, te envío la invitación.{Enter}')
     expect(await within(log).findByText('Perfecto, te envío la invitación.')).toBeInTheDocument()
     const [, init] = calls('POST /api/v1/applications/app-1/messages')[0] as [string, RequestInit]
-    expect(JSON.parse(init.body as string)).toEqual({ body: 'Perfecto, te envío la invitación.' })
+    expect(JSON.parse(init.body as string)).toEqual({ body: 'Perfecto, te envío la invitación.', clientMessageId: expect.stringMatching(/^[\da-f-]{36}$/) })
     expect(screen.getByLabelText('Escribe un mensaje')).toHaveValue('')
   })
 
@@ -141,9 +143,12 @@ describe('MessagesPage', () => {
     const log = await screen.findByRole('log')
     await within(log).findByText('Hola Ana, ¿podemos hablar el lunes?')
 
-    page = { messages: [fromCompany, fromAna], hasMore: false, canWrite: true }
+    // Llega un aviso: se pide solo lo posterior al último mensaje visto.
+    page = { messages: [fromAna], hasMore: false, canWrite: true }
     notify({ type: 'message.sent', applicationId: 'app-1', messageId: 'm-2' })
     expect(await within(log).findByText('Sí, el lunes a las 10.')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/messages?after=c-1'))).toBe(true)
+    expect(within(log).getAllByText('Hola Ana, ¿podemos hablar el lunes?')).toHaveLength(1)
   })
 
   it('una conversación que ya no existe lo dice con claridad', async () => {
@@ -167,8 +172,52 @@ describe('MessagesPage', () => {
     renderPage('COMPANY_ADMIN', 'app-1')
     await user.type(await screen.findByLabelText('Escribe un mensaje'), 'Hola de nuevo')
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('La persona retiró el permiso de compartir sus datos.')
-    expect(screen.getByLabelText('Escribe un mensaje')).toHaveValue('Hola de nuevo')
+    expect(await screen.findByText('La persona retiró el permiso de compartir sus datos.')).toHaveAttribute('role', 'alert')
+    // El mensaje no se pierde: queda en la conversación con «Reintentar», con el mismo id.
+    expect(screen.getByText('Hola de nuevo')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(calls('POST /api/v1/applications/app-1/messages')).toHaveLength(2))
+    const sends = calls('POST /api/v1/applications/app-1/messages').map(([, i]) => JSON.parse((i as RequestInit).body as string))
+    expect(sends[0].clientMessageId).toBe(sends[1].clientMessageId)
+  })
+})
+
+describe('Mensajes: proceso y estados', () => {
+  it('muestra separadores de día, los eventos de la entrevista como línea y hasta dónde leyó la otra persona', async () => {
+    routes({
+      'GET /api/v1/conversations': () => json(200, [conversation]),
+      'GET /api/v1/applications/app-1/messages': () => json(200, { messages: [fromCompany, fromAna], hasMore: false, canWrite: true, closed: false,
+        peerRead: { sentAt: fromCompany.sentAt, messageId: 'm-1' } }),
+      'POST /api/v1/applications/app-1/messages/read': () => json(204, null),
+      'GET /api/v1/interviews': () => json(200, { items: [{ interview: { id: 'i-1', applicationId: 'app-1', version: 0, title: 'Entrevista técnica',
+        startsAt: '2099-01-01T15:00:00Z', durationMinutes: 45, zoneId: 'America/Guayaquil', mode: 'VIDEO', place: 'Videollamada en Worksy', note: null,
+        status: 'INVITED', updatedAt: '2026-11-15T14:30:00Z' }, vacancyTitle: 'Backend Java', companyName: 'Andina Cargo', candidateEmail: null,
+        unread: false, phase: 'ACTIVE', changeRequest: null }], hasMore: false }),
+      'GET /api/v1/interviews/i-1/history': () => json(200, [{ version: 0, change: 'SCHEDULED', startsAt: '2099-01-01T15:00:00Z', durationMinutes: 45,
+        zoneId: 'America/Guayaquil', changedAt: '2026-11-15T14:30:00Z', actor: 'COMPANY', reason: null, placeChanged: null }]),
+    })
+    renderPage('COMPANY_ADMIN', 'app-1')
+    const log = await screen.findByRole('log')
+    expect(await within(log).findByText('Tu equipo agendó la entrevista.')).toBeInTheDocument()
+    expect(within(log).getByRole('link', { name: 'Ver entrevista' })).toHaveAttribute('href', '/entrevistas?cita=i-1')
+    expect(within(log).getByText(/, leído$/)).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('view=application&applicationId=app-1'))).toBe(true)
+  })
+
+  it('con el proceso cerrado se lee pero no se escribe, y la búsqueda filtra la bandeja', async () => {
+    routes({
+      'GET /api/v1/conversations': () => json(200, [conversation]),
+      'GET /api/v1/applications/app-1/messages': () => json(200, { messages: [fromCompany], hasMore: false, canWrite: false, closed: true }),
+      'POST /api/v1/applications/app-1/messages/read': () => json(204, null),
+    })
+    const user = userEvent.setup()
+    renderPage('CANDIDATE', 'app-1')
+    expect(await screen.findByText(/Este proceso terminó. Puedes leer la conversación/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Escribe un mensaje')).not.toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox'), 'andina')
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/conversations?q=andina'))).toBe(true))
+    await user.click(screen.getByRole('tab', { name: 'Sin leer' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('filter=unread'))).toBe(true))
   })
 })
 
@@ -184,6 +233,7 @@ describe('Mensajes en el menú', () => {
       'POST /api/v1/auth/refresh': () => json(200, tokens),
       'GET /api/v1/candidates/me/applications': () => json(200, []),
       'GET /api/v1/conversations': () => json(200, [{ ...conversation, unread: 3 }]),
+      'GET /api/v1/conversations/unread-count': () => json(200, { unread: 3 }),
     })
     const user = userEvent.setup()
     render(<App />)
@@ -192,7 +242,7 @@ describe('Mensajes en el menú', () => {
     expect(vi.mocked(openRealtime)).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-1' }))
 
     await user.click(link)
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Tus mensajes')
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Mensajes')
     expect(within(nav).getByRole('link', { name: /Mensajes/ })).toHaveAttribute('aria-current', 'page')
   })
 })

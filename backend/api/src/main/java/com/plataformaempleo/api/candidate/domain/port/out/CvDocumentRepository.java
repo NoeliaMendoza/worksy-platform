@@ -19,5 +19,8 @@ public interface CvDocumentRepository {
 
     long countByCandidate(UUID candidateId);
 
+    /** Actualiza solo el nombre del propietario, sin modificar el archivo ni sus metadatos. */
+    boolean rename(UUID id, UUID candidateId, String displayName);
+
     void delete(UUID id);
 }

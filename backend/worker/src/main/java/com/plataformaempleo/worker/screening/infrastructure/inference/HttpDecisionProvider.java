@@ -2,7 +2,9 @@ package com.plataformaempleo.worker.screening.infrastructure.inference;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.plataformaempleo.worker.screening.domain.model.Criterion;
+import com.plataformaempleo.worker.screening.domain.model.RequirementRubric;
 import com.plataformaempleo.worker.screening.domain.model.Decision;
 import com.plataformaempleo.worker.screening.domain.model.ScreeningFailure;
 import com.plataformaempleo.worker.screening.domain.port.out.DecisionProvider;
@@ -15,8 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -26,8 +27,7 @@ import org.springframework.web.client.RestClientException;
  * <ul>
  *   <li>Tiempo límite de 5 s por llamada (lo fija el RestClient).</li>
  *   <li>Hasta 3 intentos con espera creciente y aleatoria (sección 5, paso 6).</li>
- *   <li>Un 4xx no se reintenta, ni un 501 (el servicio responde 501 si el proveedor aún no está
- *       implementado, como Laya hasta verificar su API): repetir no lo arreglaría.</li>
+ *   <li>ProblemDetail indica si procede otro intento. Para respuestas antiguas se usa el estado HTTP.</li>
  * </ul>
  */
 public class HttpDecisionProvider implements DecisionProvider {
@@ -48,6 +48,9 @@ public class HttpDecisionProvider implements DecisionProvider {
     record AnswerOut(String choice, Double probability, Double score) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Problem(Boolean retryable) { }
+
     record DecideResponse(Map<String, AnswerOut> answers, @JsonProperty("model_version") String modelVersion,
                           @JsonProperty("latency_ms") Integer latencyMs) {
     }
@@ -63,7 +66,6 @@ public class HttpDecisionProvider implements DecisionProvider {
     @Override
     public Decision decide(String provider, String cvText, String jobDescription, List<Criterion> criteria) {
         DecideRequest body = new DecideRequest(provider, new State(cvText, jobDescription), questions(criteria));
-        RuntimeException last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 ResponseEntity<DecideResponse> response = http.post().uri("/v1/decide")
@@ -72,28 +74,39 @@ public class HttpDecisionProvider implements DecisionProvider {
                         .retrieve()
                         .toEntity(DecideResponse.class);
                 return toDecision(response);
-            } catch (HttpClientErrorException e) {
-                throw new ScreeningFailure("INFERENCE_REJECTED", "El servicio de inferencia rechazó la petición (" + e.getStatusCode().value()
-                        + ")", false, e);
-            } catch (HttpServerErrorException e) {
-                if (e.getStatusCode().value() == 501) {
-                    throw new ScreeningFailure("INFERENCE_NOT_CONFIGURED", "El proveedor de decisión no está disponible (501)", false, e);
+            } catch (RestClientResponseException e) {
+                int status = e.getStatusCode().value();
+                if (!retryable(e)) {
+                    String code = switch (status) {
+                        case 501 -> "INFERENCE_NOT_CONFIGURED";
+                        case 502 -> "INFERENCE_INVALID_RESPONSE";
+                        default -> "INFERENCE_REJECTED";
+                    };
+                    throw ScreeningFailure.permanent(code, "Inferencia rechazó la solicitud (" + status + ")");
                 }
-                last = e;
                 log.warn("Inferencia con error {} (intento {}/{})", e.getStatusCode().value(), attempt, MAX_ATTEMPTS);
                 if (attempt < MAX_ATTEMPTS) {
                     pause(attempt);
                 }
             } catch (RestClientException e) {
-                last = e;
-                log.warn("Inferencia no disponible (intento {}/{}): {}", attempt, MAX_ATTEMPTS, e.getMessage());
+                log.warn("Inferencia no disponible (intento {}/{})", attempt, MAX_ATTEMPTS);
                 if (attempt < MAX_ATTEMPTS) {
                     pause(attempt);
                 }
             }
         }
         throw new ScreeningFailure("INFERENCE_UNAVAILABLE", "El servicio de inferencia no respondió tras " + MAX_ATTEMPTS
-                + " intentos", true, last);
+                + " intentos", true, null);
+    }
+
+    private static boolean retryable(RestClientResponseException error) {
+        try {
+            Problem problem = error.getResponseBodyAs(Problem.class);
+            if (problem != null && problem.retryable() != null) return problem.retryable();
+        } catch (RestClientException | IllegalStateException ignored) {
+            // Una pasarela o una versión anterior puede responder sin ProblemDetail.
+        }
+        return error.getStatusCode().is5xxServerError() && error.getStatusCode().value() != 501;
     }
 
     /** Espera creciente con variación aleatoria ("full jitter") para no sincronizar reintentos de varias réplicas. */
@@ -112,7 +125,9 @@ public class HttpDecisionProvider implements DecisionProvider {
         Map<String, Question> questions = new LinkedHashMap<>();
         for (Criterion c : criteria) {
             Map<String, String> options = new LinkedHashMap<>();
-            if (c.kind() == Criterion.Kind.YES_NO) {
+            if (c.requirement() != null) {
+                options.putAll(RequirementRubric.options(c));
+            } else if (c.kind() == Criterion.Kind.YES_NO) {
                 // Convención del contrato: la primera opción es la afirmativa y describe la evidencia buscada.
                 options.put(c.options().get(0), c.label());
                 options.put(c.options().get(1), "Sin evidencia en el CV");
@@ -131,9 +146,11 @@ public class HttpDecisionProvider implements DecisionProvider {
         }
         Map<String, Decision.Answer> answers = new LinkedHashMap<>();
         body.answers().forEach((key, a) -> {
-            if (a.choice() != null) {
-                answers.put(key, new Decision.Answer(a.choice(), a.probability() == null ? 0 : a.probability()));
+            if (a == null || a.choice() == null || a.probability() == null || !Double.isFinite(a.probability())
+                    || a.probability() < 0 || a.probability() > 1) {
+                throw ScreeningFailure.permanent("INFERENCE_INVALID_RESPONSE", "Respuesta de criterio inválida");
             }
+            answers.put(key, new Decision.Answer(a.choice(), a.probability()));
         });
         String header = response.getHeaders().getFirst("X-Model-Version");
         String version = header != null ? header : body.modelVersion();

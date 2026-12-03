@@ -11,6 +11,7 @@ public interface ScreeningStore {
     boolean alreadyProcessed(String messageId);
 
     Optional<ScreeningContext> load(UUID requestId);
+    boolean hasConsent(UUID requestId);
 
     /** Pasa a PROCESSING y suma un intento. */
     void markProcessing(UUID requestId);

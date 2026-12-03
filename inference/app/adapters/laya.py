@@ -8,17 +8,17 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import httpx
 
-from app.domain.models import (
-    Answer, Decision, DecisionState, ProviderFailure, ProviderNotAvailable, Question, QuestionType,
+from app.adapters.systemone import (
+    bounded_number, normalized_score, post_systemone, request_body, score_levels, validate_distribution,
 )
-
-_SCORE_LEVELS = ["Ninguna compatibilidad", "Compatibilidad baja", "Compatibilidad media",
-                 "Compatibilidad alta", "Compatibilidad muy alta"]
+from app.domain.models import (
+    Answer, Decision, DecisionState, FailureKind, ProviderCall, ProviderFailure, ProviderNotAvailable, Question, QuestionType,
+)
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class LayaSettings:
     base_url: str = ""
     model: str = "multilingual"
     model_version: str = ""
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
     timeout_seconds: float = 4.0
     max_len: int = 8192
 
@@ -35,7 +35,8 @@ class LayaSettings:
             url = urlsplit(self.base_url)
             if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ValueError("LAYA_BASE_URL debe ser una URL HTTP(S) sin credenciales, consulta ni fragmento")
-            if not self.model.strip() or not self.model_version.strip() or len(self.model_version) > 64:
+            if (not self.model.strip() or not self.model_version.strip() or len(self.model_version) > 64
+                    or not self.model_version.isascii() or not self.model_version.isprintable()):
                 raise ValueError("Configura LAYA_MODEL y LAYA_MODEL_VERSION (máximo 64 caracteres)")
         if not math.isfinite(self.timeout_seconds) or not 0 < self.timeout_seconds <= 120:
             raise ValueError("LAYA_TIMEOUT_SECONDS debe estar entre 0 y 120 segundos")
@@ -67,34 +68,12 @@ class LayaProvider:
     def decide(self, state: DecisionState, questions: list[Question]) -> Decision:
         if not self.settings.base_url:
             raise ProviderNotAvailable("Configura LAYA_BASE_URL y LAYA_MODEL_VERSION para utilizar Laya")
-        question_body = {}
-        score_levels = {}
-        for q in questions:
-            criteria: dict[str, str] | list[str] = dict(q.criteria)
-            if q.type is QuestionType.SCORE:
-                criteria = list(q.criteria.values()) if q.criteria else list(_SCORE_LEVELS)
-                score_levels[q.key] = len(criteria)
-            question_body[q.key] = {"type": q.type.value, "instructions": q.instructions, "criteria": criteria}
-        body = {
-            "model": self.settings.model,
-            "state": {"cv_text": state.cv_text, "job_description": state.job_description},
-            "questions": question_body,
-            "max_len": self.settings.max_len,
-        }
-        headers = {"Accept": "application/json"}
-        if self.settings.api_key:
-            headers["Authorization"] = f"Bearer {self.settings.api_key}"
-        try:
-            # Sin redirecciones ni proxies heredados: el PDF solo se envía al servidor configurado.
-            with httpx.Client(timeout=self.settings.timeout_seconds, transport=self.transport,
-                              follow_redirects=False, trust_env=False) as client:
-                response = client.post(self.settings.base_url.rstrip("/") + "/v1/systemone", json=body, headers=headers)
-        except httpx.RequestError:
-            raise ProviderFailure(503, "No se pudo conectar con el servidor de Laya o se agotó el tiempo de espera") from None
-        if response.status_code in {400, 413, 422}:
-            raise ProviderFailure(422, "Laya rechazó el tamaño o el formato de las preguntas o del CV")
+        body = request_body(self.settings.model, state, questions)
+        body["max_len"] = self.settings.max_len
+        response = post_systemone("Laya", self.settings.base_url, body, api_key=self.settings.api_key,
+                                  timeout=self.settings.timeout_seconds, transport=self.transport)
         if response.status_code != 200:
-            raise ProviderFailure(503, "El servidor de Laya no está disponible o su autenticación no es válida")
+            raise ProviderFailure(FailureKind.UNAVAILABLE, "El servidor de Laya no está disponible", call=ProviderCall())
         try:
             result = response.json()
             if not isinstance(result, dict) or not isinstance(result.get("answers"), dict):
@@ -103,33 +82,29 @@ class LayaProvider:
             if not isinstance(usage, dict):
                 raise ValueError("usage")
             if usage.get("truncated") or usage.get("state_tokens_dropped", 0) or usage.get("truncated_questions"):
-                raise ProviderFailure(422, "Laya recortó el CV o sus preguntas; revisa el documento manualmente")
+                raise ProviderFailure(FailureKind.REJECTED_INPUT, "Laya recortó el CV o sus preguntas. Revisa el documento manualmente",
+                                      call=ProviderCall())
             answers = {}
             for q in questions:
                 raw = result["answers"][q.key]
+                if not isinstance(raw, dict) or raw.get("type", q.type.value) != q.type.value:
+                    raise ValueError("tipo de respuesta")
                 if q.type is QuestionType.CHOICE:
                     choice = raw["choice"]
                     if choice not in q.criteria:
                         raise ValueError("choice")
+                    if "probabilities" in raw:
+                        validate_distribution(raw["probabilities"], q.criteria)
                     # confidence es entropía normalizada en Laya, no probabilidad de la respuesta.
                     probability = raw.get("answer_confidence")
                     if probability is None:
                         probability = raw["probabilities"][choice]
-                    answers[q.key] = Answer(choice=choice, probability=_number(probability, 1))
+                    answers[q.key] = Answer(choice=choice, probability=bounded_number(probability))
                 else:
-                    upper = score_levels[q.key] - 1
-                    answers[q.key] = Answer(score=round(_number(raw["score"], upper) / upper, 4))
-            return Decision(answers=answers, model_version=self.model_version())
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
-            raise ProviderFailure(502, "Laya devolvió una respuesta incompleta o inválida") from None
-
-
-def _number(value: object, upper: int) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError("number")
-    if not 0 <= value <= upper:
-        raise ValueError("range")
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError("range")
-    return number
+                    if "probabilities" in raw:
+                        validate_distribution(raw["probabilities"], [str(i) for i in range(len(score_levels(q)))])
+                    answers[q.key] = Answer(score=normalized_score(raw["score"], q))
+            return Decision(answers=answers, model_version=self.model_version(), call=ProviderCall())
+        except (KeyError, TypeError, ValueError):
+            raise ProviderFailure(FailureKind.INVALID_RESPONSE, "Laya devolvió una respuesta incompleta o inválida",
+                                  call=ProviderCall()) from None

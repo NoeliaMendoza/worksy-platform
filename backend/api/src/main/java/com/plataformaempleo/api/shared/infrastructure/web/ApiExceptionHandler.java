@@ -78,6 +78,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         if (code == null) {
             return HttpStatus.BAD_REQUEST;
         }
+        if (code.equals("vacancy.closed")) {
+            return HttpStatus.GONE;
+        }
         if (code.startsWith("auth.")) {
             return HttpStatus.UNAUTHORIZED;
         }
@@ -91,8 +94,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             return HttpStatus.NOT_FOUND;
         }
         if (code.endsWith(".taken") || code.endsWith(".duplicate") || code.endsWith(".in-use")
-                || code.equals("application.stage.conflict") || code.equals("interview.conflict") || code.equals("interview.overlap")) {
+                || code.equals("application.stage.conflict") || code.equals("interview.conflict") || code.equals("interview.overlap") || code.equals("message.closed")) {
             return HttpStatus.CONFLICT;
+        }
+        if (code.endsWith(".rate-limited")) {
+            return HttpStatus.TOO_MANY_REQUESTS;
         }
         if (code.endsWith(".too-large")) {
             return HttpStatus.PAYLOAD_TOO_LARGE;

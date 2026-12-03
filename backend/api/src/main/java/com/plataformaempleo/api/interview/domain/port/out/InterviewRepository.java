@@ -35,7 +35,11 @@ public interface InterviewRepository {
     /** Otra cita vigente que se cruza con un horario. */
     record Overlap(UUID interviewId, String title, Instant startsAt, int durationMinutes, String zoneId, String vacancyTitle) { }
 
-    record Query(Interview.View view, Instant now, Instant from, Instant to, boolean mineOnly, int offset, int limit) { }
+    record Query(Interview.View view, Instant now, Instant from, Instant to, boolean mineOnly, int offset, int limit, UUID applicationId) {
+        public Query(Interview.View view, Instant now, Instant from, Instant to, boolean mineOnly, int offset, int limit) {
+            this(view, now, from, to, mineOnly, offset, limit, null);
+        }
+    }
 
     Optional<Interview> find(UUID id);
     boolean insert(Interview interview);

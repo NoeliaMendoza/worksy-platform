@@ -92,3 +92,65 @@ de prueba, incluido el caché del modelo si se usa ``--volumes``::
 Sin ``--volumes`` se conservan los pesos para repetir la prueba. El Compose de
 desarrollo en ``infra/docker-compose.yml`` tiene otro nombre de proyecto y no se
 modifica con este comando.
+Evaluación por requisito y revisión humana
+-----------------------------------------
+
+En una vacante de empresa, elige **Requisito ponderado** al configurar el
+criterio. Escribe el nombre de la competencia, una pregunta afirmativa, la
+descripción y la evidencia profesional que buscará el equipo. Indica su peso y
+si es obligatorio. Para experiencia se puede indicar un mínimo de meses con esa
+competencia. Publica la oferta con las condiciones del puesto completas.
+
+Con otra cuenta sintética, activa el consentimiento y postula con un PDF que
+contenga «Tengo tres años de experiencia desarrollando aplicaciones Java».
+Como reclutador solicita la preselección en la vacante y abre el ranking. En
+**Ver evidencia** se muestran la opción y confianza del proveedor, los pasajes
+literales, las posiciones en el texto extraído y la evaluación por requisito.
+Registra una valoración con su justificación y una decisión. Vuelve a abrir la
+ficha para encontrar ambas en **Historial del equipo**, con autor y fecha.
+
+La fórmula ``requirements-v2`` asigna 1 a cumple, 0,5 a parcial y 0 a no
+cumple. Multiplica cada valor por el peso del requisito y divide la suma de esos productos entre la suma de
+pesos de los requisitos evaluables. La cobertura divide este último peso
+entre el peso total. El peso lo fija la empresa. Un requisito sin evidencia
+reduce la cobertura y queda fuera de la primera división. Si todos están
+pendientes, la compatibilidad es nula. Un obligatorio pendiente, una duda
+documental o una respuesta de baja confianza requieren revisión. En vacantes
+mixtas, las preguntas clásicas se conservan como información complementaria.
+Las vacantes exclusivamente clásicas conservan la media ``choice-mean-v1``.
+
+El worker envía el CV y la descripción a FastAPI y utiliza el proveedor
+configurado en ``SCREENING_PROVIDER``. Para cada requisito contrasta la respuesta
+documental del modelo con pasajes literales. Se buscan los términos del nombre
+en una misma frase. Sinónimos, otros idiomas o un PDF con un orden de lectura
+complejo pueden dejar un requisito pendiente. El límite es de tres pasajes
+de 480 caracteres por requisito. Si se excede, el resultado queda pendiente.
+La huella corresponde al texto extraído y las posiciones usan unidades UTF-16.
+La pantalla permite consultar el PDF original. Baseline es una referencia léxica
+y deja los requisitos estructurados pendientes de revisión.
+
+Con Docker, JDK 21 y la imagen de Laya indicados en esta guía, ejecuta desde
+la raíz del repositorio en PowerShell::
+
+    Push-Location backend
+    .\mvnw.cmd -pl api,worker -am package -DskipTests
+    Pop-Location
+    $env:SMOKE_PROVIDER = 'laya'
+    $env:SMOKE_LAYA_BASE_URL = 'http://laya:8000'
+    $stack = @('-p','worksy-rubrica-local','-f','scripts/compose.smoke.yml','-f','scripts/compose.prebuilt.yml','--profile','laya','--profile','tools')
+    docker compose @stack up -d --build api screening-worker laya
+    docker compose @stack run --rm --build smoke python /bench/smoke_screening.py --api-url http://api:8080 --provider laya --contexts
+    docker compose @stack down
+
+Con los pesos ya presentes en el volumen ``worksy-smoke_laya-model-cache``,
+define ``SMOKE_LAYA_CACHE`` con ese nombre y ``SMOKE_HF_OFFLINE=1`` antes de
+arrancar. Para una sola prueba, sustituye ``--contexts`` por ``--structured``.
+El proveedor Jev se puede habilitar de forma explícita como indica
+``inference/jev-setup.rst``. La prueba funcional utiliza exclusivamente Laya o
+Baseline y genera sus propios datos.
+
+La migración V24 añade columnas opcionales y un historial independiente.
+Para desactivar el cálculo nuevo, detén la creación de requisitos ponderados y
+conserva la API y el worker compatibles con ese tipo mientras haya vacantes
+que lo utilicen. Se pueden revertir las escrituras nuevas sin borrar historiales
+ni recalcular resultados publicando nuevas vacantes con criterios clásicos.

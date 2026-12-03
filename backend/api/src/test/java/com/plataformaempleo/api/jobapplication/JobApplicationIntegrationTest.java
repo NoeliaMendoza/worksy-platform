@@ -12,6 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +30,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Postulaciones de punta a punta contra PostgreSQL real. Los CV se registran directamente en la base
@@ -33,6 +40,52 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfig.class)
 class JobApplicationIntegrationTest {
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Test
+    void solicitudesSimultaneasCreanUnaSolaPostulacionYDanConflictoClaro() throws Exception {
+        String vacancyId = publishedVacancy(companyAdmin("Empresa concurrencia sintética"), "Vacante concurrente " + UUID.randomUUID());
+        Candidate candidate = candidate();
+        share(candidate, true);
+        String cvId = cvOf(candidate);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Future<ResponseEntity<String>> first = executor.submit(() -> { start.await(); return apply(candidate, vacancyId, cvId); });
+            Future<ResponseEntity<String>> second = executor.submit(() -> { start.await(); return apply(candidate, vacancyId, cvId); });
+            start.countDown();
+            var a = first.get(15, TimeUnit.SECONDS);
+            var b = second.get(15, TimeUnit.SECONDS);
+            assertThat(List.of(a.getStatusCode(), b.getStatusCode())).containsExactlyInAnyOrder(HttpStatus.CREATED, HttpStatus.CONFLICT);
+            assertThat(code(a.getStatusCode() == HttpStatus.CONFLICT ? a : b)).isEqualTo("application.duplicate");
+        }
+    }
+
+    @Test
+    void postularEsperaUnCierreEnCursoYRechazaLaVacanteCerrada() throws Exception {
+        String vacancyId = publishedVacancy(companyAdmin("Empresa cierre sintético"), "Vacante cierre " + UUID.randomUUID());
+        Candidate candidate = candidate();
+        share(candidate, true);
+        String cvId = cvOf(candidate);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var started = new CountDownLatch(1);
+            var pending = new java.util.concurrent.atomic.AtomicReference<Future<ResponseEntity<String>>>();
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                jdbc.update("update vacancies set status = 'CLOSED', closed_at = now() where id = ?", UUID.fromString(vacancyId));
+                pending.set(executor.submit(() -> { started.countDown(); return apply(candidate, vacancyId, cvId); }));
+                try {
+                    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> pending.get().get(400, TimeUnit.MILLISECONDS))
+                            .isInstanceOf(TimeoutException.class);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(error);
+                }
+            });
+            assertThat(pending.get().get(15, TimeUnit.SECONDS).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        }
+    }
 
     @Test
     void busquedaDeEmpresaPaginadaAislaEmpresasYRespetaConsentimiento() throws Exception {

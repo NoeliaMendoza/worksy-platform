@@ -19,12 +19,18 @@ final class CandidateDtos {
             @Schema(example = "245760") long sizeBytes,
             @Schema(example = "UPLOADED") CvDocument.Status status,
             Instant uploadedAt,
-            @Schema(description = "Nombre del archivo sin ruta; null en archivos antiguos") String originalName) {
+            @Schema(description = "Nombre del archivo sin ruta; null en archivos antiguos") String originalName,
+            @Schema(description = "Nombre descriptivo; null cuando no se ha asignado") String displayName) {
 
         static CvResponse from(CvDocument d) {
-            return new CvResponse(d.id(), d.sizeBytes(), d.status(), d.uploadedAt(), d.originalName());
+            return new CvResponse(d.id(), d.sizeBytes(), d.status(), d.uploadedAt(), d.originalName(), d.displayName());
         }
         @Override public String toString() { return "CvResponse[id=" + id + "]"; }
+    }
+
+    @Schema(name = "CvRenameRequest")
+    record CvRenameRequest(@NotNull String displayName) {
+        @Override public String toString() { return "CvRenameRequest[redacted]"; }
     }
 
     @Schema(name = "CandidateConsents", description = "Qué permite ver el candidato a los reclutadores")

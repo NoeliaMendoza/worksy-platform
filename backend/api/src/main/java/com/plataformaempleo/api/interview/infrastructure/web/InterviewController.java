@@ -98,8 +98,9 @@ class InterviewController {
     InterviewService.Page list(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "upcoming") Interview.View view,
                                @RequestParam(defaultValue = "0") @Min(0) @Max(10000) int page,
                                @RequestParam(required = false) Instant from, @RequestParam(required = false) Instant to,
-                               @RequestParam(defaultValue = "false") boolean mine) {
-        return service.list(CurrentActor.from(jwt), view, page, from, to, mine);
+                               @RequestParam(defaultValue = "false") boolean mine,
+                               @RequestParam(required = false) UUID applicationId) {
+        return service.list(CurrentActor.from(jwt), view, page, from, to, mine, applicationId);
     }
 
     @GetMapping("/summary")

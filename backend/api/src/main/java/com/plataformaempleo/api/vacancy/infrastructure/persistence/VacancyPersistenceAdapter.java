@@ -34,6 +34,12 @@ class VacancyPersistenceAdapter implements VacancyRepository {
     }
 
     @Override
+    @Transactional
+    public Optional<Vacancy> findByIdForApplication(UUID id) {
+        return jpa.findForApplication(id).map(VacancyPersistenceAdapter::toDomain);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<Vacancy> findByCompany(UUID companyId) {
         return jpa.findByCompanyIdOrderByCreatedAtDesc(companyId).stream().map(VacancyPersistenceAdapter::toDomain).toList();
@@ -49,7 +55,7 @@ class VacancyPersistenceAdapter implements VacancyRepository {
     private static VacancyJpaEntity toEntity(Vacancy v) {
         Vacancy.Content c = v.content();
         List<CriterionJson> criteria = c.criteria().stream()
-                .map(k -> new CriterionJson(k.key(), k.label(), k.question(), k.kind().name(), k.options()))
+                .map(k -> new CriterionJson(k.key(), k.label(), k.question(), k.kind().name(), k.options(), k.requirement()))
                 .toList();
         var entity = new VacancyJpaEntity(v.id(), v.companyId(), v.createdBy(), c.title(), c.description(), c.location(),
                 c.modality().name(), v.status().name(), criteria, v.createdAt(), v.updatedAt(), v.publishedAt(),
@@ -60,7 +66,7 @@ class VacancyPersistenceAdapter implements VacancyRepository {
 
     private static Vacancy toDomain(VacancyJpaEntity e) {
         List<Criterion> criteria = e.getCriteria().stream()
-                .map(k -> new Criterion(k.key(), k.label(), k.question(), Criterion.Kind.valueOf(k.kind()), k.options()))
+                .map(k -> new Criterion(k.key(), k.label(), k.question(), Criterion.Kind.valueOf(k.kind()), k.options(), k.requirement()))
                 .toList();
         var content = new Vacancy.Content(e.getTitle(), e.getDescription(), e.getLocation(),
                 Vacancy.Modality.valueOf(e.getModality()), criteria, e.getOffer());

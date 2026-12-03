@@ -11,6 +11,7 @@ Requisitos
 Ejecuta un servidor Laya en tu propio equipo o red. Desde su repositorio,
 instalado con el extra ``serve``, puedes usar PowerShell::
 
+    $env:LAYA_HOST = '127.0.0.1'
     $env:LAYA_PORT = '8002'
     $env:LAYA_MODELS = 'multilingual'
     $env:LAYA_PRELOAD = '1'
@@ -21,6 +22,11 @@ La primera carga necesita los pesos y puede tardar; esta integración no los
 descarga ni los incluye en la imagen de Worksy. Espera a que termine y prueba
 una predicción antes de seleccionar Laya. El puerto 8002 evita chocar con el
 servicio de inferencia de Worksy (8000).
+
+Para usar una GPU compatible, instala el runtime correspondiente, selecciona
+``LAYA_DEVICE=cuda`` y comprueba el dispositivo de cada checkpoint en ``GET /health``.
+Si activas ``LAYA_API_KEY``, el adaptador y la consulta de estado detallado
+necesitan la misma clave Bearer.
 
 Configuración
 -------------
@@ -65,10 +71,17 @@ de cinco niveles. El score de Laya, entre 0 y N-1, se normaliza a 0..1.
 La calibración de las probabilidades con datos de validación sigue siendo necesaria
 antes de interpretar la confianza como exactitud. La decisión final es humana.
 
-Sin configuración: 501. Servidor inaccesible, timeout o autenticación rechazada:
-503. Respuesta incompleta: 502. Preguntas rechazadas o texto truncado: 422.
-No se guardan resultados aparentemente completos de un CV que Laya haya recortado.
-Los errores no incluyen el texto del CV, respuestas internas ni claves.
+Un 401/403 del servidor Laya se comunica como HTTP 424 con
+``provider_authentication_failed`` y ``retryable=false``. El worker actual trata
+ese 4xx como definitivo. Un servidor inaccesible o un timeout produce 503
+reintentable. La falta de configuración produce 501, una respuesta inválida
+produce 502 y un documento rechazado o truncado produce 422. Todos llevan
+``code`` y ``retryable`` en ``application/problem+json``.
+
+``INFERENCE_PROVIDERS`` usa ``baseline,laya`` cuando la variable está ausente.
+Una lista vacía, un nombre desconocido o un duplicado impiden arrancar.
+La guía de Jev explica cómo añadir el proveedor externo de forma explícita.
+El servicio devuelve mensajes de error genéricos para proteger el contenido del CV.
 ``/healthz`` solo comprueba el proceso de inferencia; no garantiza disponibilidad
 del servidor Laya ni que sus pesos estén cargados.
 
@@ -83,5 +96,37 @@ real de Laya usa un router sintético y verifica el formato, no la calidad del m
     $env:LAYA_SOURCE_DIR = '..\..\laya'
     python -m pytest
 
-Una prueba de inferencia con pesos reales y medidas de exactitud y latencia es
-necesaria en el equipo donde se vaya a desplegar.
+Prueba con pesos reales en Docker Desktop
+-----------------------------------------
+
+El entorno de evaluación del repositorio usa la imagen CPU ``worksy-laya-cpu:review``
+y la caché ``worksy-smoke_laya-model-cache``. Su preparación inicial está en
+``scripts/smoke-setup.rst``. Con ambas disponibles, ejecuta en PowerShell::
+
+    $env:LAYA_EXTRA_MODELS = '{"smoke-multilingual":"convaiinnovations/laya-multilingual"}'
+    docker run --rm --pull never --cpus 4 --memory 3g -p 127.0.0.1:8002:8002 `
+      --mount 'type=volume,source=worksy-smoke_laya-model-cache,target=/home/laya/.cache/huggingface,readonly' `
+      -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e LAYA_HOST=0.0.0.0 -e LAYA_PORT=8002 `
+      -e LAYA_DEVICE=cpu -e LAYA_PRELOAD=1 -e LAYA_THREADS=4 -e OMP_NUM_THREADS=4 `
+      -e LAYA_MODELS=smoke-multilingual -e LAYA_DEFAULT_MODEL=smoke-multilingual -e LAYA_EXTRA_MODELS `
+      -e LAYA_REVISION=1720e3e3357cfe1e281542e223f8273b0890ca34 worksy-laya-cpu:review laya-serve
+
+En otra consola, desde ``plataforma-empleo/inference`` y con las dependencias
+de ``requirements-dev.txt`` instaladas, comprueba la revisión cargada y prueba
+el adaptador por HTTP::
+
+    Invoke-RestMethod http://127.0.0.1:8002/health
+    $env:LAYA_BASE_URL = 'http://127.0.0.1:8002'
+    $env:LAYA_MODEL = 'smoke-multilingual'
+    $env:LAYA_MODEL_VERSION = 'laya-ml@1720e3e3357cfe1e281542e223f8273b0890ca34'
+    $env:LAYA_TIMEOUT_SECONDS = '4'
+    python -m pytest -q -s tests/test_live_providers.py -k laya --live-laya
+
+El 26 de noviembre de 2026, ``/health`` confirmó esa revisión en CPU. Dos
+solicitudes simultáneas con un perfil ficticio en español devolvieron ``choice``
+y ``score`` en 1.177 y 1.554 ms, respectivamente. Otra solicitud con un
+contexto de 128 tokens provocó un recorte que Worksy comunicó como HTTP 422.
+En esas tres llamadas se midieron 6,76 segundos de CPU acumulados en el
+contenedor. El pico de memoria del contenedor desde el arranque fue de 2,69 GiB.
+Son medidas de una ejecución local. La precisión de las recomendaciones requiere
+una evaluación independiente con referencias humanas.

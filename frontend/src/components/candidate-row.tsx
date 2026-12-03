@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { ConfidenceBadge } from '@/components/confidence-badge'
 import { CriteriaSummary } from '@/components/criteria-summary'
 import { DecisionControl } from '@/components/decision-control'
@@ -16,6 +16,7 @@ function initials(name: string) {
 }
 
 type CandidateRowProps = {
+  review?: ReactNode
   candidate: RankedCandidate
   criteria: Criterion[]
   onDecide: (id: string, decision: Decision | null) => void
@@ -29,7 +30,7 @@ type CandidateRowProps = {
  * quién es y cuánto encaja; un resumen de criterios; la decisión humana.
  * El detalle (la evidencia del CV) queda a un clic.
  */
-export function CandidateRow({ candidate: c, criteria, onDecide, decisionsDisabled, onOpenCv, openingCvId }: CandidateRowProps) {
+export function CandidateRow({ candidate: c, criteria, onDecide, decisionsDisabled, onOpenCv, openingCvId, review }: CandidateRowProps) {
   const [open, setOpen] = useState(false)
   const detailId = useId()
   const nameId = useId()
@@ -63,12 +64,13 @@ export function CandidateRow({ candidate: c, criteria, onDecide, decisionsDisabl
         </div>
 
         <div className="col-span-2 mt-4 flex items-center justify-between gap-3 sm:col-span-1 sm:mt-0 sm:flex-col sm:items-end sm:gap-1.5">
-          <ScoreMeter value={c.score} label={`Compatibilidad de ${c.fullName}`} />
+          {c.score === null ? <strong className="text-sm">Sin puntuación</strong> : <ScoreMeter value={c.score} label={`Compatibilidad de ${c.fullName}`} />}
           <ConfidenceBadge level={c.confidence} />
         </div>
       </div>
 
       <div className="mt-4 flex flex-col gap-3">
+        {c.coverage != null && <p className="text-sm text-ink-700">Cobertura de evidencia {Math.round(c.coverage * 100)} % · Obligatorios pendientes {c.requiredPending}</p>}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <CriteriaSummary answers={c.answers} />
           <button
@@ -84,11 +86,14 @@ export function CandidateRow({ candidate: c, criteria, onDecide, decisionsDisabl
         </div>
 
         <div id={detailId} hidden={!open}>
+          {open && c.formulaVersion && <p className="mb-2 text-xs text-ink-700">{c.receivedLabel} · {c.model} · {c.formulaVersion}
+            {c.evaluatedAt && ` · Evaluado el ${new Date(c.evaluatedAt).toLocaleString('es')}`}</p>}
           {open && <EvidenceStrip criteria={criteria} answers={c.answers} expanded />}
           {open && onOpenCv && <Button className="mt-3" variant="secondary" size="sm" disabled={Boolean(openingCvId)}
             aria-label={`Abrir el CV original de ${c.fullName} (se abre en otra pestaña)`} onClick={() => onOpenCv(c.id)}>
             {openingCvId === c.id ? 'Abriendo CV…' : 'Abrir CV original'}
           </Button>}
+          {open && review}
         </div>
 
         <DecisionControl disabled={decisionsDisabled} value={c.decision} candidateName={c.fullName} onChange={(d) => onDecide(c.id, d)} />

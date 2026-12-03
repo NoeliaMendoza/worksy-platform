@@ -10,10 +10,11 @@ import { Field } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/cn'
 import { decisionState, filterLabel } from './labels'
-import type { Decision, DecisionFilter, RankedCandidate, Vacancy } from './types'
+import type { Criterion, Decision, DecisionFilter, RankedCandidate, Vacancy } from './types'
 import type { RankingState } from './use-vacancy-ranking'
 
 type RankingViewProps = {
+  renderReview?: (candidate: RankedCandidate, criteria: Criterion[]) => ReactNode
   state: RankingState
   onRetry: () => void
   onDecide: (candidateId: string, decision: Decision | null) => void | Promise<void>
@@ -35,7 +36,7 @@ function matches(c: RankedCandidate, f: DecisionFilter) {
 }
 
 /** Pantalla de referencia: ranking de CV de una vacante con decisión humana. */
-export function RankingView({ state, onRetry, onDecide, empty, decisionsDisabled, onOpenCv, openingCvId }: RankingViewProps) {
+export function RankingView({ state, onRetry, onDecide, empty, decisionsDisabled, onOpenCv, openingCvId, renderReview }: RankingViewProps) {
   const [announcement, setAnnouncement] = useState('')
 
   async function handleDecide(c: RankedCandidate, d: Decision | null) {
@@ -76,7 +77,7 @@ export function RankingView({ state, onRetry, onDecide, empty, decisionsDisabled
       )}
 
       {state.status === 'ready' && (
-        <Ready vacancy={state.data.vacancy} candidates={state.data.candidates} onDecide={(c, d) => void handleDecide(c, d)} empty={empty} decisionsDisabled={decisionsDisabled} onOpenCv={onOpenCv} openingCvId={openingCvId} />
+        <Ready vacancy={state.data.vacancy} candidates={state.data.candidates} onDecide={(c, d) => void handleDecide(c, d)} empty={empty} decisionsDisabled={decisionsDisabled} onOpenCv={onOpenCv} openingCvId={openingCvId} renderReview={renderReview} />
       )}
     </div>
   )
@@ -190,6 +191,7 @@ function ModelAside({ vacancy }: { vacancy: Vacancy }) {
           Qué evalúa el modelo
         </h2>
         <p className="mt-1 text-sm text-ink-500">Preguntas que se hacen a cada CV para esta vacante.</p>
+        {vacancy.criteria.some((c) => c.requirement) && <p className="mt-2 text-xs text-ink-700">La compatibilidad pondera los requisitos evaluables según su peso. La cobertura indica qué parte del peso total se pudo evaluar. La confianza corresponde a las respuestas del proveedor.</p>}
         <ol className="mt-4 flex flex-col gap-3">
           {vacancy.criteria.map((c) => (
             <li key={c.id} className="text-sm">
@@ -227,7 +229,9 @@ function Ready({
   decisionsDisabled,
   onOpenCv,
   openingCvId,
+  renderReview,
 }: {
+  renderReview?: RankingViewProps['renderReview']
   vacancy: Vacancy
   candidates: RankedCandidate[]
   onDecide: (c: RankedCandidate, d: Decision | null) => void
@@ -298,6 +302,7 @@ function Ready({
                         onOpenCv={onOpenCv}
                         openingCvId={openingCvId}
                         candidate={c}
+                        review={renderReview?.(c, vacancy.criteria)}
                         criteria={vacancy.criteria}
                         onDecide={(_, d) => onDecide(c, d)}
                       />

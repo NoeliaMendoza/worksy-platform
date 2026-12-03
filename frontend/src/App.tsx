@@ -9,7 +9,6 @@ import { LoginPage } from '@/features/auth/login-page'
 import { RegisterPage } from '@/features/auth/register-page'
 import { ResetPasswordPage } from '@/features/auth/reset-password-page'
 import { CandidateHome } from '@/features/home/candidate-home'
-import { CvPage } from '@/features/cv/cv-page'
 import { navigationByRole, roleLabel } from '@/features/home/navigation'
 import { PlatformAdminHome } from '@/features/home/platform-admin-home'
 import { PlatformUsersPage } from '@/features/admin/users-page'
@@ -35,6 +34,7 @@ import { useLocation } from '@/lib/router'
 import type { RankingPreview } from '@/mocks/vacancy-ranking'
 
 const previews: RankingPreview[] = ['listo', 'cargando', 'vacio', 'error']
+const CvPage = lazy(() => import('@/features/cv/cv-page').then((module) => ({ default: module.CvPage })))
 const CandidateDashboard = lazy(() => import('@/features/home/candidate-dashboard').then((module) => ({ default: module.CandidateDashboard })))
 const CompanyDashboard = lazy(() => import('@/features/home/company-dashboard').then((module) => ({ default: module.CompanyDashboard })))
 const CompanyVacancyPage = lazy(() => import('@/features/vacancy/company-vacancy-pages').then((module) => ({ default: module.CompanyVacancyPage })))

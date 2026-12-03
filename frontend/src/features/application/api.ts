@@ -95,7 +95,7 @@ export const applicationsApi = {
       method: 'PATCH', token, body: { expectedStage, stage, message: message.trim() || null },
     }),
   apply: (token: string, vacancyId: string, cvId: string) =>
-    apiRequest<{ id: string }>(`/vacancies/${vacancyId}/applications`, { method: 'POST', body: { cvId }, token }),
+    apiRequest<{ id: string; vacancyId: string; cvId: string; appliedAt: string }>(`/vacancies/${vacancyId}/applications`, { method: 'POST', body: { cvId }, token }),
   mine: (token: string) => apiRequest<MyApplication[]>('/candidates/me/applications', { token }),
   withdraw: (token: string, id: string) =>
     apiRequest<void>(`/candidates/me/applications/${id}`, { method: 'DELETE', token }),

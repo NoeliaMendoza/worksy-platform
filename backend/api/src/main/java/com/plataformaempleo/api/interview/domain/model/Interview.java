@@ -33,7 +33,7 @@ public record Interview(UUID id, UUID applicationId, int version, String title, 
         SCHEDULED, UPDATED, CONFIRMED, DECLINED, CANCELLED, CHANGE_REQUESTED, CHANGE_WITHDRAWN, CHANGE_ACCEPTED,
         CHANGE_REJECTED, COMPLETED, NO_SHOW
     }
-    public enum View { upcoming, pending, history, cancelled, updates, range }
+    public enum View { upcoming, pending, history, cancelled, updates, range, application }
 
     /**
      * Situación calculada (no se guarda): {@code EXPIRED} = invitación sin respuesta cuya hora ya pasó;

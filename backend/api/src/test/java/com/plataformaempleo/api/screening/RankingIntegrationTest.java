@@ -78,7 +78,25 @@ class RankingIntegrationTest {
         assertThat(send(HttpMethod.GET, path, null, ana.token(), null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(send(HttpMethod.PUT, decisionPath, Map.of("decision", "descartado"), companyAdmin(), null)
                 .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        String app = path + "/" + first.get("applicationId").asText();
+        String review = app + "/criteria/q1/reviews";
+        var note = Map.of("assessment", "NOT_MET", "note", "El CV sintético declara una negación.");
+        String otherCompany = companyAdmin();
+        assertThat(send(HttpMethod.POST, review, note, otherCompany, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(send(HttpMethod.POST, review, note, ana.token(), null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(send(HttpMethod.POST, review, Map.of("assessment", "MET", "note", " "), admin, null).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(send(HttpMethod.POST, app + "/criteria/q88/reviews", note, admin, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(send(HttpMethod.POST, review, note, admin, null).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        var history = json.readTree(send(HttpMethod.GET, app + "/reviews", null, admin, null).getBody());
+        assertThat(history).hasSize(3);
+        assertThat(history.get(0).get("value").asText()).isEqualTo("NOT_MET");
+        assertThat(history.get(0).get("note").asText()).isEqualTo(note.get("note"));
+        assertThat(history.get(0).get("reviewerId").asText()).isNotBlank();
+        assertThat(history.get(0).get("at").asText()).isNotBlank();
+        assertThat(send(HttpMethod.GET, app + "/reviews", null, otherCompany, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         share(ana, false);
+        assertThat(send(HttpMethod.GET, app + "/reviews", null, admin, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(send(HttpMethod.POST, review, note, admin, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         reloaded = json.readTree(send(HttpMethod.GET, path, null, admin, null).getBody());
         assertThat(reloaded.get("candidates")).hasSize(1);
         assertThat(reloaded.toString()).doesNotContain(ana.email());

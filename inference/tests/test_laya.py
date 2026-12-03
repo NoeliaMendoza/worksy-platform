@@ -122,6 +122,17 @@ def test_score_fuera_de_escala_se_rechaza(score):
         assert client.post("/v1/decide", json=request_body()).status_code == 502
 
 
+@pytest.mark.parametrize(("key", "probabilities"), [
+    ("java", {"Sí": 0.9, "No": -0.1}), ("java", {"Sí": 0.9}), ("java", {"Sí": 0.6, "No": 0.6}),
+    ("match", {"0": 0, "1": 0, "2": 0, "3": 1, "4": True}),
+])
+def test_distribucion_invalida_aun_con_respuesta_principal_valida(key, probabilities):
+    raw = payload()
+    raw["answers"][key]["probabilities"] = probabilities
+    with client_for(lambda req: httpx.Response(200, json=raw)) as client:
+        assert client.post("/v1/decide", json=request_body()).json()["code"] == "provider_invalid_response"
+
+
 @pytest.mark.parametrize("usage", [{"truncated": True}, {"state_tokens_dropped": 1}, {"truncated_questions": ["java"]}])
 def test_cv_o_preguntas_truncadas_no_pasan_por_un_analisis_completo(usage):
     raw = payload()
@@ -132,12 +143,15 @@ def test_cv_o_preguntas_truncadas_no_pasan_por_un_analisis_completo(usage):
     assert "recortó" in res.json()["detail"]
 
 
-@pytest.mark.parametrize("status,expected", [(400, 422), (413, 422), (422, 422), (401, 503), (403, 503), (500, 503), (503, 503)])
+@pytest.mark.parametrize("status,expected", [(400, 422), (413, 422), (422, 422), (401, 424), (403, 424), (500, 503), (503, 503)])
 def test_fallos_del_servidor_son_seguros_y_no_se_convierten_en_baseline(status, expected):
     with client_for(lambda req: httpx.Response(status, text="Texto privado y clave-sintetica")) as client:
         res = client.post("/v1/decide", json=request_body())
         metrics = client.get("/metrics").text
     assert res.status_code == expected
+    assert res.json()["retryable"] is (expected == 503)
+    assert res.json()["code"] == {422: "provider_rejected_input", 424: "provider_authentication_failed",
+                                  503: "provider_unavailable"}[expected]
     assert "privado" not in res.text and "clave-sintetica" not in res.text
     assert 'outcome="error",provider="laya"' in metrics
     assert "baseline" not in res.text

@@ -22,7 +22,7 @@ class CvDocumentPersistenceAdapter implements CvDocumentRepository {
     @Transactional
     public CvDocument save(CvDocument d) {
         return toDomain(jpa.saveAndFlush(new CvDocumentJpaEntity(d.id(), d.candidateId(), d.storageKey(), d.sha256(),
-                d.mime(), d.sizeBytes(), d.status().name(), d.language(), d.uploadedAt(), d.originalName())));
+                d.mime(), d.sizeBytes(), d.status().name(), d.language(), d.uploadedAt(), d.originalName(), d.displayName())));
     }
 
     @Override
@@ -53,12 +53,18 @@ class CvDocumentPersistenceAdapter implements CvDocumentRepository {
 
     @Override
     @Transactional
+    public boolean rename(UUID id, UUID candidateId, String displayName) {
+        return jpa.rename(id, candidateId, displayName) == 1;
+    }
+
+    @Override
+    @Transactional
     public void delete(UUID id) {
         jpa.deleteById(id);
     }
 
     private static CvDocument toDomain(CvDocumentJpaEntity e) {
         return new CvDocument(e.getId(), e.getCandidateId(), e.getStorageKey(), e.getSha256(), e.getMime(),
-                e.getSizeBytes(), CvDocument.Status.valueOf(e.getStatus()), e.getLanguage(), e.getUploadedAt(), e.getOriginalName());
+                e.getSizeBytes(), CvDocument.Status.valueOf(e.getStatus()), e.getLanguage(), e.getUploadedAt(), e.getOriginalName(), e.getDisplayName());
     }
 }

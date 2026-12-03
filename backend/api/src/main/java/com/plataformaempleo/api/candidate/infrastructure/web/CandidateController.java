@@ -2,6 +2,8 @@ package com.plataformaempleo.api.candidate.infrastructure.web;
 
 import com.plataformaempleo.api.candidate.application.ConsentService;
 import com.plataformaempleo.api.candidate.application.CvService;
+import com.plataformaempleo.api.candidate.application.CvInspectionService;
+import com.plataformaempleo.api.candidate.domain.port.out.CvInspector;
 import com.plataformaempleo.api.candidate.infrastructure.web.CandidateDtos.ConsentsRequest;
 import com.plataformaempleo.api.candidate.infrastructure.web.CandidateDtos.ConsentsResponse;
 import com.plataformaempleo.api.candidate.infrastructure.web.CandidateDtos.CvResponse;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,10 +42,19 @@ class CandidateController {
 
     private final CvService cvs;
     private final ConsentService consents;
+    private final CvInspectionService inspection;
 
-    CandidateController(CvService cvs, ConsentService consents) {
+    CandidateController(CvService cvs, ConsentService consents, CvInspectionService inspection) {
         this.cvs = cvs;
         this.consents = consents;
+        this.inspection = inspection;
+    }
+
+    @PostMapping(path = "/cv/inspection", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Revisar un PDF antes de subirlo", description = "Revisión orientativa; no guarda ni devuelve el texto. Una respuesta sin indicadores no implica que no sea un CV.", security = @SecurityRequirement(name = "bearer"))
+    ResponseEntity<CvInspector.Result> inspect(@AuthenticationPrincipal Jwt jwt, @RequestPart("file") MultipartFile file) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(inspection.inspect(CurrentActor.from(jwt), bytesOf(file)));
     }
 
     @PostMapping(path = "/cv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -55,7 +67,10 @@ class CandidateController {
     @ApiResponse(responseCode = "413", description = "El archivo supera los 5 MB")
     @ApiResponse(responseCode = "503", description = "El almacenamiento no está disponible")
     ResponseEntity<CvResponse> upload(@AuthenticationPrincipal Jwt jwt, @RequestPart("file") MultipartFile file) {
-        var created = cvs.upload(CurrentActor.from(jwt), bytesOf(file), file.getOriginalFilename());
+        var actor = CurrentActor.from(jwt);
+        byte[] content = bytesOf(file);
+        inspection.inspect(actor, content);
+        var created = cvs.upload(actor, content, file.getOriginalFilename());
         return ResponseEntity.created(URI.create("/api/v1/candidates/me/cv/" + created.id()))
                 .body(CvResponse.from(created));
     }
@@ -83,6 +98,16 @@ class CandidateController {
     @ApiResponse(responseCode = "404", description = "No existe entre los CV del candidato")
     ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         cvs.delete(CurrentActor.from(jwt), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/cv/{id}")
+    @Operation(summary = "Cambiar el nombre descriptivo de un CV propio", description = "No modifica el PDF ni su nombre original.", security = @SecurityRequirement(name = "bearer"))
+    @ApiResponse(responseCode = "204", description = "Nombre guardado")
+    @ApiResponse(responseCode = "404", description = "No existe entre los CV del candidato")
+    ResponseEntity<Void> rename(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                @Valid @RequestBody CandidateDtos.CvRenameRequest body) {
+        cvs.rename(CurrentActor.from(jwt), id, body.displayName());
         return ResponseEntity.noContent().build();
     }
 

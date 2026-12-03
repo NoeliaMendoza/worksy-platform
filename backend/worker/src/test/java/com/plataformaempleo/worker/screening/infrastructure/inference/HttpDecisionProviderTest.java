@@ -98,6 +98,28 @@ class HttpDecisionProviderTest {
 
     /** Servidor que responde con los códigos indicados, uno por petición. */
     private HttpDecisionProvider provider(int[] statuses) throws IOException {
+        return provider(statuses, "{\"title\":\"error\"}");
+    }
+
+    @Test
+    void respetaLaDecisionExplicitaDeReintentoYSuprimeElCuerpoPrivado() throws Exception {
+        var provider = provider(new int[] {502}, "{\"title\":\"texto privado\",\"retryable\":false}");
+        assertThatThrownBy(() -> provider.decide("laya", "cv privado", "", criteria))
+                .isInstanceOfSatisfying(ScreeningFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("INFERENCE_INVALID_RESPONSE");
+                    assertThat(f.getCause()).isNull();
+                });
+        assertThat(requests).hasSize(1);
+    }
+
+    @Test
+    void reintentaLimiteTemporal429CuandoLoIndicaElProveedor() throws Exception {
+        var provider = provider(new int[] {429,200}, "{\"retryable\":true}");
+        assertThat(provider.decide("laya", "texto", "", criteria).answers()).hasSize(2);
+        assertThat(requests).hasSize(2);
+    }
+
+    private HttpDecisionProvider provider(int[] statuses, String error) throws IOException {
         AtomicInteger call = new AtomicInteger();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/decide", exchange -> {
@@ -106,7 +128,7 @@ class HttpDecisionProviderTest {
             byte[] body = (status == 200
                     ? "{\"answers\":{\"q1\":{\"choice\":\"Sí\",\"probability\":0.9},"
                     + "\"q2\":{\"choice\":\"1 a 3\",\"probability\":0.7}},\"model_version\":\"baseline-bow-1\",\"latency_ms\":3}"
-                    : "{\"title\":\"error\"}").getBytes(StandardCharsets.UTF_8);
+                    : error).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             if (status == 200) {
                 exchange.getResponseHeaders().add("X-Model-Version", "baseline-bow-1");

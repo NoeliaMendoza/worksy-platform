@@ -19,6 +19,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Vacantes de punta a punta contra PostgreSQL real (criterios en JSONB). Datos sintéticos. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -58,6 +59,9 @@ class VacancyIntegrationTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private static Map<String, Object> vacancy(String title, List<Map<String, Object>> criteria) {
         return Map.of("title", title, "description", "Equipo de pagos con Spring Boot y PostgreSQL.",
@@ -105,7 +109,50 @@ class VacancyIntegrationTest {
         assertThat(send(HttpMethod.PUT, "/api/v1/companies/me/vacancies/" + id, vacancy(title, CRITERIA), token)
                 .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         send(HttpMethod.POST, "/api/v1/companies/me/vacancies/" + id + "/close", null, token);
-        assertThat(send(HttpMethod.GET, "/api/v1/vacancies/" + id, null, null).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        var closed = send(HttpMethod.GET, "/api/v1/vacancies/" + id, null, null);
+        assertThat(closed.getStatusCode()).isEqualTo(HttpStatus.GONE);
+        assertThat(json.readTree(closed.getBody()).get("code").asText()).isEqualTo("vacancy.closed");
+    }
+
+    @Test
+    void buscaEnTodasLasVacantesConFiltrosYTotalSinMezclarMonedas() throws Exception {
+        String marker = UUID.randomUUID().toString().replace("-", "");
+        String token = companyAdmin("Empresa Sintética " + marker);
+        var body = new java.util.HashMap<String, Object>(vacancy("Ingeniero " + marker, CRITERIA));
+        body.put("location", "Quito"); body.put("modality", "REMOTO");
+        body.put("offer", Map.of("contractType", "INDEFINITE", "workSchedule", "FULL_TIME",
+                "responsibilities", "Desarrollar servicios", "requirements", "Java y experiencia",
+                "experienceLevel", "Senior", "salaryMin", 1200, "salaryMax", 2000,
+                "currency", "USD", "salaryPeriod", "MONTH"));
+        String id = json.readTree(send(HttpMethod.POST, "/api/v1/companies/me/vacancies", body, token).getBody()).get("id").asText();
+        assertThat(send(HttpMethod.POST, "/api/v1/companies/me/vacancies/" + id + "/publish", null, token).getStatusCode()).isEqualTo(HttpStatus.OK);
+        jdbc.update("""
+                insert into vacancies (id, company_id, created_by, title, description, location, modality, status,
+                                       criteria, created_at, updated_at, published_at, offer_details)
+                select gen_random_uuid(), company_id, created_by, title || ' ' || n, description, location, modality,
+                       status, criteria, created_at, updated_at, published_at - n * interval '1 minute', offer_details
+                  from vacancies cross join generate_series(1, 103) n where id = ?
+                """, UUID.fromString(id));
+        String filters = "q=" + marker + "&ubicacion=quito&modalidad=REMOTO&contrato=INDEFINITE&experiencia=senior"
+                + "&moneda=USD&periodo=MONTH&salarioMin=1800&salarioMax=3000";
+        var secondPage = send(HttpMethod.GET, "/api/v1/vacancies?" + filters + "&pagina=2&tamano=12", null, null);
+        assertThat(secondPage.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(secondPage.getHeaders().getFirst("X-Total-Count")).isEqualTo("104");
+        JsonNode items = json.readTree(secondPage.getBody());
+        assertThat(items).hasSize(12);
+        assertThat(items.get(0).get("contractType").asText()).isEqualTo("INDEFINITE");
+        assertThat(items.get(0).get("salaryMax").decimalValue()).isEqualByComparingTo("2000");
+        var accentInsensitive = send(HttpMethod.GET, "/api/v1/vacancies?q=sintetica+" + marker + "&pagina=1&tamano=5", null, null);
+        assertThat(accentInsensitive.getHeaders().getFirst("X-Total-Count")).isEqualTo("104");
+        var wrongCurrency = send(HttpMethod.GET, "/api/v1/vacancies?q=" + marker + "&moneda=EUR&periodo=MONTH&salarioMin=1000&pagina=1", null, null);
+        assertThat(wrongCurrency.getHeaders().getFirst("X-Total-Count")).isEqualTo("0");
+        var tooHigh = send(HttpMethod.GET, "/api/v1/vacancies?q=" + marker + "&moneda=USD&periodo=MONTH&salarioMin=2100&pagina=1", null, null);
+        assertThat(tooHigh.getHeaders().getFirst("X-Total-Count")).isEqualTo("0");
+        assertThat(send(HttpMethod.GET, "/api/v1/vacancies?salarioMin=1000&pagina=1", null, null).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(send(HttpMethod.GET, "/api/v1/vacancies?pagina=0", null, null).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        var future = send(HttpMethod.GET, "/api/v1/vacancies?q=" + marker + "&desde=2099-01-01T00:00:00Z", null, null);
+        assertThat(future.getHeaders().getFirst("X-Total-Count")).isEqualTo("0");
+        assertThat(json.readTree(send(HttpMethod.GET, "/api/v1/vacancies", null, null).getBody()).isArray()).isTrue();
     }
 
     @Test

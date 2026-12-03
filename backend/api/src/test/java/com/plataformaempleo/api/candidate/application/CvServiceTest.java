@@ -162,6 +162,21 @@ class CvServiceTest {
         assertCode(() -> service.readLink(new Actor(UUID.randomUUID(), Role.RECRUITER, UUID.randomUUID()), doc.id()), "access.denied");
     }
 
+    @Test
+    void soloElPropietarioPuedeRenombrarSinModificarElArchivoNiSuNombreOriginal() {
+        CvDocument doc = service.upload(candidate, SyntheticPdf.of("nombre editable"), "original.pdf");
+        service.rename(candidate, doc.id(), "  Backend Java  ");
+        var updated = service.list(candidate).getFirst();
+        assertThat(updated.displayName()).isEqualTo("Backend Java");
+        assertThat(updated.originalName()).isEqualTo("original.pdf");
+        assertThat(updated.storageKey()).isEqualTo(doc.storageKey());
+        assertThat(storage.objects).containsKey(doc.storageKey());
+        assertCode(() -> service.rename(new Actor(UUID.randomUUID(), Role.CANDIDATE, null), doc.id(), "Otro"), "cv.not-found");
+        assertCode(() -> service.rename(candidate, doc.id(), "  "), "cv.name.invalid");
+        assertCode(() -> service.rename(candidate, doc.id(), "x".repeat(121)), "cv.name.invalid");
+        assertThat(service.list(candidate).getFirst().displayName()).isEqualTo("Backend Java");
+    }
+
     // ---- adaptadores en memoria ----
 
     private static final class InMemoryStorage implements CvStorage {
@@ -194,6 +209,14 @@ class CvServiceTest {
     private static final class InMemoryDocuments implements CvDocumentRepository {
         final Map<UUID, CvDocument> rows = new LinkedHashMap<>();
         boolean failOnSave;
+
+        @Override public boolean rename(UUID id, UUID candidateId, String name) {
+            CvDocument d = rows.get(id);
+            if (d == null || !d.belongsTo(candidateId)) return false;
+            rows.put(id, new CvDocument(d.id(), d.candidateId(), d.storageKey(), d.sha256(), d.mime(), d.sizeBytes(),
+                    d.status(), d.language(), d.uploadedAt(), d.originalName(), name));
+            return true;
+        }
 
         @Override
         public CvDocument save(CvDocument d) {

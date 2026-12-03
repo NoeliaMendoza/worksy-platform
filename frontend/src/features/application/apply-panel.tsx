@@ -1,9 +1,11 @@
 import { CheckCircle2, LoaderCircle } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Notice } from '@/components/ui/notice'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/features/auth/auth-context'
+import { ApiError } from '@/features/auth/api'
 import { cvApi, formatSize, type Consents, type CvDocument } from '@/features/cv/api'
 import { CvSheet } from '@/features/cv/cv-sheet'
 import { formatDate } from '@/features/vacancy/labels'
@@ -13,7 +15,7 @@ import { useResource } from '@/lib/use-resource'
 import { cn } from '@/lib/cn'
 import { applicationsApi, type MyApplication } from './api'
 
-type Data = { cvs: CvDocument[]; consents: Consents; application: MyApplication | null }
+type Preparation = { cvs: CvDocument[]; consents: Consents }
 
 const uploadedFormat = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -21,45 +23,49 @@ const uploadedFormat = new Intl.DateTimeFormat('es', { dateStyle: 'medium', time
  * Postular a una vacante publicada. Muestra lo que falta (un CV, el permiso de compartirlo)
  * en el mismo lugar donde se postula, sin mandar a la persona a buscarlo.
  */
-export function ApplyPanel({ vacancyId, companyName }: { vacancyId: string; companyName: string }) {
+export function ApplyPanel({ vacancyId, vacancyTitle, companyName, onApplicationChange }: { vacancyId: string; vacancyTitle: string; companyName: string; onApplicationChange?: () => void }) {
   const { state: auth } = useAuth()
   const token = auth.status === 'authenticated' ? auth.accessToken : ''
-  const { state, retry, replace } = useResource<Data>(
-    async () => {
-      const [cvs, consents, mine] = await Promise.all([cvApi.list(token), cvApi.consents(token), applicationsApi.mine(token)])
-      return { cvs, consents, application: mine.find((a) => a.vacancyId === vacancyId) ?? null }
-    },
-    `postular:${vacancyId}:${token}`,
-    'No se pudo comprobar tu postulación.',
-  )
+  const applications = useResource(() => applicationsApi.mine(token), `postulaciones:${vacancyId}:${token}`, 'No se pudo comprobar tu postulación.')
+  const application = applications.state.status === 'ready' ? applications.state.data.find((item) => item.vacancyId === vacancyId) : undefined
+  const needsPreparation = applications.state.status === 'ready' && !application
+  const preparation = useResource<Preparation | null>(async () => {
+    if (!needsPreparation) return null
+    const [cvs, consents] = await Promise.all([cvApi.list(token), cvApi.consents(token)])
+    return { cvs, consents }
+  }, `preparar:${vacancyId}:${token}:${needsPreparation}`, 'No se pudieron consultar tus documentos y permisos.')
 
   return (
     <section aria-labelledby="postular" className="rounded-panel bg-navy-900 p-6 text-white sm:p-8">
       <h2 id="postular" className="text-xl font-semibold">
-        Postular a esta vacante
+        {application ? 'Tu postulación' : 'Postular a esta vacante'}
       </h2>
-      {state.status === 'loading' && (
+      {(applications.state.status === 'loading' || (needsPreparation && preparation.state.status === 'loading')) && (
         <div className="mt-5 flex flex-col gap-3" aria-busy="true">
+          <p role="status" className="sr-only">Comprobando tu postulación…</p>
           <Skeleton className="h-5 w-2/3 bg-white/10" />
           <Skeleton className="h-10 w-40 bg-white/10" />
         </div>
       )}
-      {state.status === 'error' && (
+      {applications.state.status === 'error' && (
         <div className="mt-4 flex flex-col items-start gap-3">
-          <p className="text-sm text-azure-200">{state.message}</p>
-          <Button variant="inverse" size="sm" onClick={retry}>
+          <p className="text-sm text-azure-200">{applications.state.message}</p>
+          <Button variant="inverse" size="sm" onClick={applications.retry}>
             Reintentar
           </Button>
         </div>
       )}
-      {state.status === 'ready' &&
-        (state.data.application ? (
+      {applications.state.status === 'ready' &&
+        (application ? (
           <Applied
             token={token}
-            application={state.data.application}
-            onWithdrawn={() => replace({ ...state.data, application: null })}
+            application={application}
+            onWithdrawn={() => { applications.update((items) => items.filter((item) => item.id !== application.id)); onApplicationChange?.() }}
           />
-        ) : state.data.cvs.length === 0 ? (
+        ) : preparation.state.status === 'error' ? <div className="mt-4 flex flex-col items-start gap-3">
+          <p className="text-sm text-azure-200">{preparation.state.message}</p><Button variant="inverse" size="sm" onClick={preparation.retry}>Reintentar</Button>
+        </div> : preparation.state.status !== 'ready' || !preparation.state.data ? null
+          : preparation.state.data.cvs.length === 0 ? (
           <div className="mt-4 flex flex-col items-start gap-4">
             <p className="max-w-md text-sm leading-relaxed text-azure-200">
               Necesitas un CV en PDF para postularte. Súbelo una vez y úsalo en todas tus postulaciones.
@@ -72,9 +78,12 @@ export function ApplyPanel({ vacancyId, companyName }: { vacancyId: string; comp
           <ApplyForm
             token={token}
             vacancyId={vacancyId}
+            vacancyTitle={vacancyTitle}
             companyName={companyName}
-            data={state.data}
-            onApplied={(application, consents) => replace({ ...state.data, application, consents })}
+            data={preparation.state.data}
+            onConsentSaved={(consents) => preparation.update((current) => current && { ...current, consents })}
+            onApplied={(created) => { applications.update((items) => [created, ...items]); onApplicationChange?.() }}
+            onDuplicate={() => { applications.retry(); onApplicationChange?.() }}
           />
         ))}
     </section>
@@ -84,47 +93,92 @@ export function ApplyPanel({ vacancyId, companyName }: { vacancyId: string; comp
 function ApplyForm({
   token,
   vacancyId,
+  vacancyTitle,
   companyName,
   data,
   onApplied,
+  onConsentSaved,
+  onDuplicate,
 }: {
   token: string
   vacancyId: string
+  vacancyTitle: string
   companyName: string
-  data: Data
-  onApplied: (application: MyApplication, consents: Consents) => void
+  data: Preparation
+  onApplied: (application: MyApplication) => void
+  onConsentSaved: (consents: Consents) => void
+  onDuplicate: () => void
 }) {
   const groupId = useId()
   const [cvId, setCvId] = useState(data.cvs[0]!.id)
   const alreadyShared = data.consents.shareWithRecruiters
   const [share, setShare] = useState(alreadyShared)
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null)
+  const [step, setStep] = useState<'intro' | 'select' | 'confirm'>('intro')
   const [error, setError] = useState<string | null>(null)
 
-  async function submit() {
+  useEffect(() => { if (step !== 'intro') stepHeadingRef.current?.focus() }, [step])
+
+  function review() {
     if (!share) {
       setError(`Para postular, permite que ${companyName} vea tu CV.`)
       return
     }
+    setError(null)
+    setStep('confirm')
+  }
+
+  async function submit() {
+    if (sendingRef.current) return
+    sendingRef.current = true
     setSending(true)
     setError(null)
     try {
       let consents = data.consents
       if (!alreadyShared) {
         consents = await cvApi.updateConsents(token, { shareWithRecruiters: true, githubLink: data.consents.githubLink })
+        onConsentSaved(consents)
       }
-      await applicationsApi.apply(token, vacancyId, cvId)
-      const mine = await applicationsApi.mine(token)
-      const created = mine.find((a) => a.vacancyId === vacancyId)
-      if (created) onApplied(created, consents)
+      const created = await applicationsApi.apply(token, vacancyId, cvId)
+      onApplied({ ...created, vacancyTitle, companyName, vacancyStatus: 'PUBLISHED' })
     } catch (err) {
-      setError(errorMessage(err, 'No se pudo enviar tu postulación. Vuelve a intentarlo.'))
+      if (err instanceof ApiError && err.code === 'application.duplicate') {
+        onDuplicate()
+      } else if (err instanceof ApiError && err.code === 'vacancy.not-found') {
+        setError('Esta vacante ya no está disponible para recibir postulaciones.')
+      } else if (err instanceof ApiError && err.code === 'cv.not-found') {
+        setError('El CV seleccionado ya no está disponible. Revisa tus documentos y vuelve a intentarlo.')
+      } else setError(errorMessage(err, 'No se pudo enviar tu postulación. Vuelve a intentarlo.'))
       setSending(false)
+    } finally {
+      sendingRef.current = false
     }
   }
 
+  const selectedCv = data.cvs.find((cv) => cv.id === cvId) ?? data.cvs[0]!
+  const cvName = (cv: CvDocument) => cv.displayName || cv.originalName || `CV subido el ${uploadedFormat.format(new Date(cv.uploadedAt))}`
+
+  if (step === 'intro') return <div className="mt-4 space-y-3">
+    <p className="text-sm leading-relaxed text-azure-200">Revisa tu CV y confirma qué compartirás con {companyName}.</p>
+    <Button variant="inverse" onClick={() => setStep('select')}>Postularme</Button>
+  </div>
+
+  if (step === 'confirm') return <div className="mt-4 flex flex-col items-start gap-4" aria-label="Confirmar postulación">
+    <h3 ref={stepHeadingRef} tabIndex={-1} className="text-base font-semibold focus:outline-none">Confirma tu postulación</h3>
+    <p className="text-sm leading-relaxed">Enviarás <strong className="break-words">{cvName(selectedCv)}</strong> a <strong>{companyName}</strong> para la vacante <strong>{vacancyTitle}</strong>.</p>
+    <p className="text-sm leading-relaxed text-azure-200">Las empresas a las que te postules podrán ver el CV de cada postulación mientras mantengas el permiso activo.</p>
+    {error && <Notice tone="error">{error}</Notice>}
+    <div className="flex flex-wrap gap-2">
+      <Button variant="inverse" onClick={() => void submit()} disabled={sending}>{sending && <LoaderCircle className="animate-spin" aria-hidden="true" />}<span role={sending ? 'status' : undefined}>{sending ? 'Enviando postulación…' : 'Confirmar postulación'}</span></Button>
+      <Button size="sm" className="bg-transparent ring-1 ring-white/30 hover:bg-white/10" disabled={sending} onClick={() => { setError(null); setStep('select') }}>Volver a editar</Button>
+    </div>
+  </div>
+
   return (
     <div className="mt-5 flex flex-col gap-5">
+      <h3 ref={stepHeadingRef} tabIndex={-1} className="text-base font-semibold focus:outline-none">Datos de tu postulación</h3>
       {data.cvs.length > 1 ? (
         <fieldset>
           <legend id={groupId} className="text-sm font-medium">
@@ -147,9 +201,9 @@ function ApplyForm({
                   onChange={() => setCvId(cv.id)}
                   className="size-4 accent-azure-400"
                 />
-                <span className="text-sm">
-                  Subido el {uploadedFormat.format(new Date(cv.uploadedAt))}
-                  <span className="text-azure-200">, {formatSize(cv.sizeBytes)}</span>
+                <span className="min-w-0 text-sm">
+                  <span className="block break-words font-semibold">{cvName(cv)}</span>
+                  <span className="block text-azure-200">Subido el {uploadedFormat.format(new Date(cv.uploadedAt))} · {formatSize(cv.sizeBytes)}</span>
                 </span>
               </label>
             ))}
@@ -158,9 +212,7 @@ function ApplyForm({
       ) : (
         <div className="flex items-center gap-3">
           <CvSheet filled className="w-7 drop-shadow-none" />
-          <p className="text-sm">
-            Te postulas con tu CV subido el {uploadedFormat.format(new Date(data.cvs[0]!.uploadedAt))}.
-          </p>
+          <p className="min-w-0 break-words text-sm">CV seleccionado: <strong>{cvName(data.cvs[0]!)}</strong>.</p>
         </div>
       )}
 
@@ -185,10 +237,7 @@ function ApplyForm({
       {error && <Notice tone="error">{error}</Notice>}
 
       <div>
-        <Button variant="inverse" onClick={() => void submit()} disabled={sending}>
-          {sending && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-          Postular
-        </Button>
+        <Button variant="inverse" onClick={review}>Revisar postulación</Button>
       </div>
     </div>
   )
@@ -231,10 +280,11 @@ function Applied({
         <span>
           Te postulaste el {formatDate(application.appliedAt)}.
           <span className="mt-1 block text-sm text-azure-200">
-            Tu CV se ordenará junto a los demás y una persona del equipo lo revisará.
+            El equipo de selección podrá revisar tu CV mientras mantengas el permiso activo.
           </span>
         </span>
       </p>
+      <AppLink href={`/postulaciones?postulacion=${encodeURIComponent(application.id)}`} className="text-sm font-semibold text-white underline">Ver mi postulación</AppLink>
       {confirming ? (
         <div className="flex flex-col gap-3 rounded-2xl bg-white/10 p-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm">La empresa dejará de ver tu postulación.</p>

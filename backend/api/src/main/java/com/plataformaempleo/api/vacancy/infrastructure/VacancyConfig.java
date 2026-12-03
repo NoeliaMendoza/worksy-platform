@@ -4,6 +4,7 @@ import com.plataformaempleo.api.company.domain.port.out.CompanyRepository;
 import com.plataformaempleo.api.shared.application.AuditRecorder;
 import com.plataformaempleo.api.vacancy.application.VacancyService;
 import com.plataformaempleo.api.vacancy.domain.port.out.VacancyRepository;
+import com.plataformaempleo.api.vacancy.domain.port.out.PublicVacancySearchQuery;
 import java.time.Clock;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
 class VacancyConfig {
 
     @Bean
-    VacancyService vacancyService(VacancyRepository vacancies, CompanyRepository companies, Clock clock, AuditRecorder audit) {
-        return new VacancyService(vacancies, companies, clock, audit);
+    VacancyService vacancyService(VacancyRepository vacancies, PublicVacancySearchQuery publicSearch, CompanyRepository companies, Clock clock, AuditRecorder audit) {
+        return new VacancyService(vacancies, publicSearch, companies, clock, audit);
     }
 }

@@ -5,9 +5,10 @@ const segment: Record<CriterionOutcome, string> = {
   cumple: 'bg-high-700',
   parcial: 'bg-mid-700',
   no_cumple: 'bg-low-700',
+  sin_evidencia: 'bg-ink-300',
 }
 
-const order: CriterionOutcome[] = ['cumple', 'parcial', 'no_cumple']
+const order: CriterionOutcome[] = ['cumple', 'parcial', 'no_cumple', 'sin_evidencia']
 
 /** Resumen de una línea: cuántos criterios cumple. El texto lleva el dato; la barra solo lo refuerza. */
 export function CriteriaSummary({ answers, className }: { answers: CriterionAnswer[]; className?: string }) {
@@ -15,7 +16,8 @@ export function CriteriaSummary({ answers, className }: { answers: CriterionAnsw
   const met = count('cumple')
   const partial = count('parcial')
   const missing = count('no_cumple')
-  const rest = [partial && `${partial} parcial${partial > 1 ? 'es' : ''}`, missing && `${missing} sin cumplir`]
+  const unknown = count('sin_evidencia')
+  const rest = [partial && `${partial} parcial${partial > 1 ? 'es' : ''}`, missing && `${missing} sin cumplir`, unknown && `${unknown} sin evidencia`]
     .filter(Boolean)
     .join(' y ')
   const sorted = [...answers].sort((a, b) => order.indexOf(a.outcome) - order.indexOf(b.outcome))

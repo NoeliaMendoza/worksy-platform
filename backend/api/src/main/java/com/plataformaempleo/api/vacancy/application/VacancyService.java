@@ -8,6 +8,7 @@ import com.plataformaempleo.api.shared.application.AuditRecorder;
 import com.plataformaempleo.api.shared.domain.model.AuditAction;
 import com.plataformaempleo.api.vacancy.domain.model.Vacancy;
 import com.plataformaempleo.api.vacancy.domain.port.out.VacancyRepository;
+import com.plataformaempleo.api.vacancy.domain.port.out.PublicVacancySearchQuery;
 import com.plataformaempleo.common.domain.DomainException;
 import java.time.Clock;
 import java.util.HashMap;
@@ -29,12 +30,14 @@ public class VacancyService {
     public static final int PUBLIC_LIMIT = 100;
 
     private final VacancyRepository vacancies;
+    private final PublicVacancySearchQuery publicSearch;
     private final CompanyRepository companies;
     private final Clock clock;
     private final AuditRecorder audit;
 
-    public VacancyService(VacancyRepository vacancies, CompanyRepository companies, Clock clock, AuditRecorder audit) {
+    public VacancyService(VacancyRepository vacancies, PublicVacancySearchQuery publicSearch, CompanyRepository companies, Clock clock, AuditRecorder audit) {
         this.vacancies = Objects.requireNonNull(vacancies);
+        this.publicSearch = Objects.requireNonNull(publicSearch);
         this.companies = Objects.requireNonNull(companies);
         this.clock = Objects.requireNonNull(clock);
         this.audit = Objects.requireNonNull(audit);
@@ -92,11 +95,18 @@ public class VacancyService {
                 .toList();
     }
 
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public PublicVacancySearchQuery.Page searchPublished(PublicVacancySearchQuery.Filter filter) {
+        return publicSearch.search(filter);
+    }
+
     @Transactional(readOnly = true)
     public PublishedVacancy getPublished(UUID vacancyId) {
-        Vacancy v = vacancies.findById(vacancyId)
-                .filter(found -> found.status() == Vacancy.Status.PUBLISHED)
-                .orElseThrow(VacancyService::notFound);
+        Vacancy v = vacancies.findById(vacancyId).orElseThrow(VacancyService::notFound);
+        if (v.status() == Vacancy.Status.CLOSED) {
+            throw new DomainException("vacancy.closed", "Esta vacante ya fue cerrada y no recibe postulaciones");
+        }
+        if (v.status() != Vacancy.Status.PUBLISHED) throw notFound();
         return new PublishedVacancy(v, companyName(v.companyId()));
     }
 

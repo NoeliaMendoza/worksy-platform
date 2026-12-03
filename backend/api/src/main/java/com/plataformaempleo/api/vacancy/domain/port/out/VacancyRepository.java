@@ -12,6 +12,9 @@ public interface VacancyRepository {
 
     Optional<Vacancy> findById(UUID id);
 
+    /** Bloqueo compartido durante la postulación para coordinarla con el cierre de la vacante. */
+    Optional<Vacancy> findByIdForApplication(UUID id);
+
     /** Todas las vacantes de una empresa, de la más reciente a la más antigua. */
     List<Vacancy> findByCompany(UUID companyId);
 

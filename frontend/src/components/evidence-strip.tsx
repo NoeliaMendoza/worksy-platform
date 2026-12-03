@@ -1,9 +1,10 @@
-import { Check, Minus, X } from 'lucide-react'
+import { Check, Minus, X, CircleHelp } from 'lucide-react'
 import { outcomeLabel } from '@/features/ranking/labels'
 import type { Criterion, CriterionAnswer, CriterionOutcome } from '@/features/ranking/types'
 import { cn } from '@/lib/cn'
 
 const outcomeStyle: Record<CriterionOutcome, { Icon: typeof Check; chip: string; icon: string }> = {
+  sin_evidencia: { Icon: CircleHelp, chip: 'bg-ink-100 text-ink-900', icon: 'bg-ink-500 text-white' },
   cumple: { Icon: Check, chip: 'bg-high-100/60 text-ink-900', icon: 'bg-high-700 text-white' },
   parcial: { Icon: Minus, chip: 'bg-mid-100/70 text-ink-900', icon: 'bg-mid-700 text-white' },
   no_cumple: { Icon: X, chip: 'bg-low-100/70 text-ink-900', icon: 'bg-low-700 text-white' },
@@ -40,9 +41,14 @@ export function EvidenceStrip({ criteria, answers, expanded = false, id }: Evide
                   <span className={cn('grid size-4 place-items-center rounded-full', icon)}>
                     <Icon className="size-3" strokeWidth={3} aria-hidden="true" />
                   </span>
-                  {c.label}: {a.answer}
-                  <span className="font-medium text-ink-500">({outcomeLabel[a.outcome]} según el análisis)</span>
+                  {c.label}: {c.requirement ? outcomeLabel[a.outcome] : a.answer}
+                  {!c.requirement && <span className="font-medium text-ink-500">({outcomeLabel[a.outcome]} según el análisis)</span>}
                 </p>
+                {c.requirement && <div className="mt-2 space-y-1 text-ink-700">
+                  <p>{c.requirement.required ? 'Obligatorio' : 'Deseable'} · Peso {c.requirement.weight}{c.requirement.minimumMonths ? ` · Mínimo de ${c.requirement.minimumMonths} meses` : ''}</p>
+                  <p>{c.requirement.description}</p><p><strong>Qué verificar</strong> · {c.requirement.evidenceRequired}</p>
+                  <p>Opción elegida por el modelo · {a.answer}{a.probability != null ? ` (${Math.round(a.probability * 100)} % de confianza en esa opción)` : ''}</p>
+                </div>}
                 {a.evidenceDetails ? (
                   <div className="mt-2 flex flex-col gap-2 leading-relaxed text-ink-700">
                     {a.evidenceDetails.snippets.length > 0 ? (
@@ -50,7 +56,8 @@ export function EvidenceStrip({ criteria, answers, expanded = false, id }: Evide
                         <p className="font-semibold">Texto relacionado del CV</p>
                         {a.evidenceDetails.snippets.map((snippet) => (
                           <blockquote key={`${snippet.startOffset}:${snippet.endOffset}`}
-                            className="whitespace-pre-wrap break-words border-l-2 border-azure-200 pl-3">{snippet.text}</blockquote>
+                            className="whitespace-pre-wrap break-words border-l-2 border-azure-200 pl-3">{snippet.text}
+                            {c.requirement && <footer className="text-ink-500">Caracteres {snippet.startOffset}–{snippet.endOffset} del texto extraído</footer>}</blockquote>
                         ))}
                         <p className="text-ink-500">Fragmentos parciales del texto extraído. Una mención puede ser una negación o un curso: no demuestra experiencia ni confirma la respuesta del análisis. Revisa el CV completo.</p>
                       </>

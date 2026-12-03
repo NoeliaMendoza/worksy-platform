@@ -103,6 +103,16 @@ class ScreeningProcessorTest {
     }
 
     @Test
+    void consentimientoRetiradoDespuesDeEncolarImpideLeerYEnviarElCv() {
+        store.context = context(ScreeningContext.Status.PENDING);
+        store.consent = false;
+        var guarded = new ScreeningProcessor(store, key -> { throw new AssertionError("Lectura sin consentimiento"); },
+                bytes -> "", (p, t, j, c) -> { throw new AssertionError("Envío sin consentimiento"); }, lock, 0.6);
+        assertThat(guarded.process("revocada", requestId)).isEqualTo(ScreeningProcessor.Result.FAILED);
+        assertThat(store.failureCode).isEqualTo("CONSENT_REVOKED");
+    }
+
+    @Test
     void unCvQueSuperaElLimiteFallaSinEnviarTextoParcialAlModelo() {
         store.context = context(ScreeningContext.Status.PENDING);
         extractedText = "a".repeat(ScreeningProcessor.MAX_TEXT_CHARS + 1);
@@ -168,6 +178,8 @@ class ScreeningProcessorTest {
     }
 
     private static final class FakeStore implements ScreeningStore {
+        boolean consent = true;
+        public boolean hasConsent(UUID requestId) { return consent; }
         ScreeningContext context;
         final Set<String> processed = new HashSet<>();
         final List<ScreeningOutcome> completed = new ArrayList<>();

@@ -6,6 +6,12 @@ import com.plataformaempleo.api.shared.infrastructure.web.CurrentActor;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.util.UUID;
+import java.util.List;
+import com.plataformaempleo.common.domain.RequirementSpec.Assessment;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -18,11 +24,26 @@ class RankingController {
     RankingController(RankingService service) { this.service = service; }
 
     record DecisionBody(RankingResult.Decision decision) { }
+    record ReviewBody(@NotNull Assessment assessment, @NotBlank @Size(max = 1500) String note) { }
+
+    @PostMapping("/{applicationId}/criteria/{criterionId}/reviews")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Registrar una valoración humana del criterio con su justificación", security = @SecurityRequirement(name = "bearer"))
+    void review(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id, @PathVariable UUID applicationId,
+                @PathVariable String criterionId, @Valid @RequestBody ReviewBody body) {
+        service.review(CurrentActor.from(jwt), id, applicationId, criterionId, body.assessment(), body.note());
+    }
+
+    @GetMapping("/{applicationId}/reviews")
+    @Operation(summary = "Consultar el historial de valoraciones y decisiones del equipo", security = @SecurityRequirement(name = "bearer"))
+    List<RankingResult.Review> reviews(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id, @PathVariable UUID applicationId) {
+        return service.history(CurrentActor.from(jwt), id, applicationId);
+    }
 
     @GetMapping
     @Operation(summary = "Ranking y fragmentos del texto extraído del CV",
-            description = "Fragmentos léxicos con posiciones UTF-16 y huella SHA-256 del texto extraído. "
-                    + "No constituyen una prueba de experiencia. Solo postulaciones con consentimiento actual.",
+            description = "Incluye proveedor, fecha, fórmula, cobertura y pasajes literales con posiciones UTF-16 y SHA-256 del texto extraído. "
+                    + "requirements-v2 devuelve puntuación nula cuando no hay requisitos evaluables. Solo con consentimiento actual.",
             security = @SecurityRequirement(name = "bearer"))
     RankingService.Ranking get(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return service.get(CurrentActor.from(jwt), id);

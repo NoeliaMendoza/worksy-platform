@@ -4,17 +4,17 @@ import { Button } from '@/components/ui/button'
 import { useResource } from '@/lib/use-resource'
 import { cvApi, type CvDocument } from './api'
 
-export function CvPreview({ token, cv, onClose, onReady }: { token: string; cv: CvDocument | null; onClose: () => void; onReady?: () => void }) {
+export function CvPreview({ token, cv, hasFiles = true, onClose, onReady }: { token: string; cv: CvDocument | null; hasFiles?: boolean; onClose: () => void; onReady?: () => void }) {
   return <section aria-labelledby="vista-previa-cv" className="overflow-hidden rounded-card border border-ink-100 bg-white shadow-soft">
     <div className="flex items-start justify-between gap-3 border-b border-ink-100 px-4 py-3">
       <div className="min-w-0"><h2 id="vista-previa-cv" className="text-sm font-semibold">Vista previa</h2>
-        <p className="mt-1 break-words text-sm text-ink-500">{cv ? cv.originalName || 'CV en PDF' : 'Revisa el archivo que vas a compartir.'}</p></div>
+        <p className="mt-1 break-words text-sm text-ink-500">{cv ? cv.displayName || cv.originalName || 'CV en PDF' : 'Revisa el archivo que vas a compartir.'}</p></div>
       {cv && <Button variant="ghost" size="sm" aria-label="Cerrar vista previa" onClick={onClose}><X aria-hidden="true" /></Button>}
     </div>
     {cv ? <PreviewDocument key={cv.id} token={token} cv={cv} onReady={onReady} /> : <div className="flex flex-col items-center justify-center gap-3 px-4 py-8 text-center">
       <span className="grid size-10 place-items-center rounded-lg bg-azure-100 text-navy-700"><FileSearch className="size-5" aria-hidden="true" /></span>
-      <p className="text-sm font-medium">Elige un archivo para revisarlo</p>
-      <p className="max-w-xs text-sm leading-relaxed text-ink-500">Pulsa «Vista previa» en uno de tus CV. El documento se abrirá aquí.</p>
+      <p className="text-sm font-medium">{hasFiles ? 'Elige un archivo para revisarlo' : 'Aún no tienes archivos para revisar'}</p>
+      <p className="max-w-xs text-sm leading-relaxed text-ink-500">{hasFiles ? 'Pulsa «Vista previa» en uno de tus CV. El documento se abrirá aquí.' : 'Sube un CV en PDF y podrás consultar su contenido aquí.'}</p>
     </div>}
   </section>
 }
@@ -29,10 +29,12 @@ function PreviewDocument({ token, cv, onReady }: { token: string; cv: CvDocument
 }
 
 function SignedPreview({ url, expiresAt, name, onRefresh }: { url: string; expiresAt: string; name: string; onRefresh: () => void }) {
-  const [expired, setExpired] = useState(() => Date.parse(expiresAt) <= Date.now())
+  const [expired, setExpired] = useState(() => !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now())
   useEffect(() => {
     // El servidor emite enlaces de 5 min; limita también el temporizador ante un reloj local desajustado.
-    const delay = Math.min(5 * 60_000, Math.max(0, Date.parse(expiresAt) - Date.now()))
+    const deadline = Date.parse(expiresAt)
+    if (!Number.isFinite(deadline)) return
+    const delay = Math.min(5 * 60_000, Math.max(0, deadline - Date.now()))
     const timer = window.setTimeout(() => setExpired(true), delay)
     function check() { if (Date.now() >= Date.parse(expiresAt)) setExpired(true) }
     document.addEventListener('visibilitychange', check)
