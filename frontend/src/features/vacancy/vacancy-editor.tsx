@@ -38,7 +38,7 @@ export function VacancyEditor({ token, initial, onSaved }: Props) {
   const [criteria, setCriteria] = useState<CriterionDraft[]>(() =>
     initial?.criteria.length
       ? initial.criteria.map((c) =>
-          newCriterion({ label: c.label, question: c.question, kind: c.kind, options: c.kind === 'CHOICE' ? c.options : ['', ''] }),
+          newCriterion({ label: c.label, question: c.question, kind: c.kind, requirement: c.requirement ?? undefined, options: c.kind === 'CHOICE' ? c.options : ['', ''] }),
         )
       : [newCriterion()],
   )
@@ -64,6 +64,7 @@ export function VacancyEditor({ token, initial, onSaved }: Props) {
         label: c.label.trim(),
         question: c.question.trim(),
         kind: c.kind,
+        ...(c.kind === 'REQUIREMENT' ? { requirement: c.requirement } : {}),
         ...(c.kind === 'CHOICE' ? { options: c.options.map((o) => o.trim()) } : {}),
       })),
     }

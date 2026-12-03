@@ -33,16 +33,75 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('Inicio del candidato', () => {
-  it('orienta una primera visita con pasos reales y evita multiplicar paneles vacíos', async () => {
+  it('ofrece explorar vacantes desde la bienvenida sin consultas adicionales', async () => {
+    view()
+    expect(screen.getByRole('heading', { level: 1, name: 'Bienvenido a Worksy' })).toBeInTheDocument()
+    const explore = screen.getByRole('link', { name: 'Explorar vacantes' })
+    expect(explore).toHaveAttribute('href', '/vacantes')
+    await userEvent.tab()
+    expect(explore).toHaveFocus()
+    await screen.findByText('Entrevista técnica')
+    expect(applicationsApi.mine).toHaveBeenCalledTimes(1)
+    expect(interviewsApi.list).toHaveBeenCalledTimes(1)
+    expect(messagesApi.inbox).toHaveBeenCalledTimes(1)
+    expect(cvApi.list).toHaveBeenCalledTimes(1)
+    expect(cvApi.consents).toHaveBeenCalledTimes(1)
+  })
+
+  it('concentra la recomendación de búsqueda en la bienvenida cuando no hay tareas pendientes', async () => {
+    vi.mocked(interviewsApi.list).mockResolvedValue({ items: [], hasMore: false })
+    vi.mocked(messagesApi.inbox).mockResolvedValue([])
+    view('CANDIDATE', undefined, true)
+    await screen.findByText('CV y permiso disponibles')
+    expect(screen.queryByRole('region', { name: 'Acción prioritaria' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Explorar vacantes' })).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'Revisar mi CV' })).toHaveAttribute('href', '/mi-cv')
+  })
+
+  it('presenta acciones específicas y un CV listo sin recomendaciones redundantes', async () => {
+    view()
+    for (const [name, href] of [['Ver procesos', '/postulaciones'], ['Ver entrevistas', '/entrevistas'], ['Ver mensajes', '/mensajes'], ['Gestionar CV', '/mi-cv']]) {
+      expect(await screen.findByRole('link', { name })).toHaveAttribute('href', href)
+    }
+    expect(screen.queryByText('Abrir sección')).not.toBeInTheDocument()
+    const cv = screen.getByRole('region', { name: 'Prepara tu próxima postulación' })
+    expect(within(cv).getByText('CV y permiso disponibles')).toBeInTheDocument()
+    expect(within(cv).queryByText(/Puedes elegir uno de tus archivos/)).not.toBeInTheDocument()
+    const priority = screen.getByRole('region', { name: 'Acción prioritaria' })
+    expect(priority.querySelector('time')).toBeNull()
+    expect(priority).not.toHaveTextContent('2099')
+  })
+
+  it('prioriza novedades sobre la preparación del CV y enlaza al proceso afectado', async () => {
+    vi.mocked(interviewsApi.list).mockResolvedValue({ items: [], hasMore: false })
+    vi.mocked(messagesApi.inbox).mockResolvedValue([])
+    vi.mocked(cvApi.list).mockResolvedValue([])
+    view()
+    const priority = screen.getByRole('region', { name: 'Acción prioritaria' })
+    expect(await within(priority).findByRole('link', { name: 'Revisar novedades' })).toHaveAttribute('href', '/postulaciones?postulacion=a-1')
+    const recent = screen.getByRole('region', { name: 'Postulaciones recientes' })
+    expect(within(recent).getAllByRole('link', { name: 'Ver seguimiento de Backend' })[0]).toHaveAttribute('href', '/postulaciones?postulacion=a-1')
+  })
+
+  it('no confunde un error parcial con ausencia de actividades', async () => {
+    vi.mocked(interviewsApi.list).mockResolvedValue({ items: [], hasMore: false })
+    vi.mocked(messagesApi.inbox).mockRejectedValue(new Error('No se pudieron cargar tus mensajes.'))
+    view('CANDIDATE', undefined, true)
+    const activity = screen.getByRole('region', { name: 'Actividades pendientes' })
+    expect(await within(activity).findByText(/No se pudieron cargar tus mensajes/)).toBeInTheDocument()
+    expect(within(activity).queryByText(/No tienes actividades pendientes/)).not.toBeInTheDocument()
+    expect(within(activity).getByRole('button', { name: 'Volver a consultar' })).toBeEnabled()
+  })
+
+  it('agrupa la ausencia de actividad sin ocultar postulaciones ni el CV', async () => {
     vi.mocked(applicationsApi.mine).mockResolvedValue([])
     vi.mocked(interviewsApi.list).mockResolvedValue({ items: [], hasMore: false })
     vi.mocked(messagesApi.inbox).mockResolvedValue([])
     vi.mocked(cvApi.list).mockResolvedValue([])
     view('CANDIDATE', undefined, true)
-    const guide = await screen.findByRole('region', { name: 'Comienza tu búsqueda' })
-    expect(within(guide).getAllByRole('listitem')).toHaveLength(3)
-    expect(within(guide).getByRole('link', { name: 'Gestionar mi CV' })).toHaveAttribute('href', '/mi-cv')
-    expect(within(guide).getByRole('link', { name: 'Explorar vacantes' })).toHaveAttribute('href', '/vacantes')
+    expect(await screen.findByText(/No tienes actividades pendientes/)).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Postulaciones recientes' })).toHaveTextContent('Aún no has enviado postulaciones.')
+    expect(screen.getByText('Falta subir un CV')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Tu agenda' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Mensajes pendientes' })).not.toBeInTheDocument()
   })
@@ -112,7 +171,7 @@ describe('Inicio del candidato', () => {
     const agenda = screen.getByRole('region', { name: 'Tu agenda' })
     await waitFor(() => expect(within(agenda).getAllByRole('listitem')).toHaveLength(3))
     expect(within(screen.getByRole('region', { name: 'Próximas entrevistas' })).getByText('20+')).toBeInTheDocument()
-    expect(within(agenda).getByText(/tres primeras citas/)).toBeInTheDocument()
+    expect(within(agenda).getByText(/priorizando las invitaciones por confirmar/)).toHaveTextContent('El contador es parcial')
   })
   it('actualiza los datos ante avisos duplicados sin incrementar contadores localmente', async () => {
     const listeners = new Set<NoticeListener>()
@@ -156,7 +215,7 @@ describe('Inicio del candidato', () => {
     expect(await within(priority).findByText('Tienes una entrevista por confirmar')).toBeInTheDocument()
     const action = within(priority).getByRole('link', { name: 'Revisar invitación' })
     expect(action).toHaveAttribute('href', '/entrevistas')
-    await userEvent.tab()
+    for (let i = 0; i < 6; i++) await userEvent.tab()
     expect(action).toHaveFocus()
     expect(screen.queryByRole('button', { name: 'Actualizar resumen' })).not.toBeInTheDocument()
   })
@@ -169,8 +228,8 @@ describe('Inicio del candidato', () => {
     first.unmount()
     vi.mocked(messagesApi.inbox).mockResolvedValue([])
     vi.mocked(cvApi.list).mockResolvedValue([])
-    view()
-    expect(await within(screen.getByRole('region', { name: 'Acción prioritaria' })).findByRole('link', { name: 'Preparar mi CV' })).toHaveAttribute('href', '/mi-cv')
+    view('CANDIDATE', undefined, true)
+    expect(await within(await screen.findByRole('region', { name: 'Acción prioritaria' })).findByRole('link', { name: 'Preparar mi CV' })).toHaveAttribute('href', '/mi-cv')
   })
 
   it('ordena las postulaciones recientes por fecha de envío y no las confunde con novedades', async () => {
@@ -196,10 +255,11 @@ describe('Inicio del candidato', () => {
     vi.mocked(messagesApi.inbox).mockRejectedValue(new Error('sin datos'))
     vi.mocked(cvApi.list).mockRejectedValue(new Error('sin datos'))
     vi.mocked(applicationsApi.mine).mockResolvedValue([])
-    view()
+    view('CANDIDATE', undefined, true)
     const recent = screen.getByRole('region', { name: 'Postulaciones recientes' })
     expect(await within(recent).findByText('Aún no has enviado postulaciones.')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Acción prioritaria' })).toHaveTextContent('Encuentra tu próxima oportunidad')
+    expect(screen.queryByRole('region', { name: 'Acción prioritaria' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Explorar vacantes' })).toHaveAttribute('href', '/vacantes')
     expect(screen.queryByText('Prepara tu CV para postular')).not.toBeInTheDocument()
     expect(within(recent).queryByRole('list')).not.toBeInTheDocument()
   })

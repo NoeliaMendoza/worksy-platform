@@ -69,10 +69,15 @@ public class InterviewService {
     // ---- consultas ----
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page list(Actor actor, Interview.View view, int page, Instant from, Instant to, boolean mineOnly) {
+    public Page list(Actor actor, Interview.View view, int page, Instant from, Instant to, boolean mineOnly, UUID applicationId) {
         if (page < 0 || page > 10000) throw invalid("Página inválida");
         Viewer viewer = viewer(actor);
         Instant now = clock.instant();
+        if (view == Interview.View.application) {
+            if (applicationId == null) throw invalid("Indica la postulación");
+            // Las citas de una postulación son pocas: se devuelven todas (para el contexto de la conversación).
+            return new Page(interviews.list(viewer, new InterviewRepository.Query(view, now, null, null, false, 0, 100, applicationId)), false);
+        }
         if (view == Interview.View.range) {
             if (from == null || to == null || !to.isAfter(from) || Duration.between(from, to).compareTo(MAX_RANGE) > 0) {
                 throw invalid("Indica un rango de fechas de hasta 6 semanas");

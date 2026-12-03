@@ -1,6 +1,7 @@
 package com.plataformaempleo.api.vacancy.domain.model;
 
 import com.plataformaempleo.common.domain.DomainException;
+import com.plataformaempleo.common.domain.RequirementSpec;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -11,7 +12,11 @@ import java.util.Objects;
  * Tiene la forma del tipo "choice" del contrato de inferencia: la primera opción es la afirmativa.
  * VALORES SUPUESTOS (límites de longitud, 2 a 6 opciones): confirmar con el diseño técnico.
  */
-public record Criterion(String key, String label, String question, Kind kind, List<String> options) {
+public record Criterion(String key, String label, String question, Kind kind, List<String> options, RequirementSpec requirement) {
+
+    public Criterion(String key, String label, String question, Kind kind, List<String> options) {
+        this(key, label, question, kind, options, null);
+    }
 
     public static final List<String> YES_NO = List.of("Sí", "No");
     static final int LABEL_MAX = 60;
@@ -21,7 +26,7 @@ public record Criterion(String key, String label, String question, Kind kind, Li
     static final int OPTIONS_MAX = 6;
     static final int OPTION_MAX = 80;
 
-    public enum Kind { YES_NO, CHOICE }
+    public enum Kind { YES_NO, CHOICE, REQUIREMENT }
 
     public Criterion {
         Objects.requireNonNull(key, "key");
@@ -29,7 +34,14 @@ public record Criterion(String key, String label, String question, Kind kind, Li
         label = text(label, 2, LABEL_MAX, "La etiqueta del criterio debe tener entre 2 y " + LABEL_MAX + " caracteres");
         question = text(question, QUESTION_MIN, QUESTION_MAX,
                 "La pregunta del criterio debe tener entre " + QUESTION_MIN + " y " + QUESTION_MAX + " caracteres");
-        options = kind == Kind.YES_NO ? YES_NO : choiceOptions(options);
+        if ((kind == Kind.REQUIREMENT) != (requirement != null)) {
+            throw invalid("La rúbrica es obligatoria para un requisito estructurado");
+        }
+        options = switch (kind) {
+            case REQUIREMENT -> RequirementSpec.OPTIONS;
+            case YES_NO -> YES_NO;
+            case CHOICE -> choiceOptions(options);
+        };
     }
 
     private static List<String> choiceOptions(List<String> raw) {

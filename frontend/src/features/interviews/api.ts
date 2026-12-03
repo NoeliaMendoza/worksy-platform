@@ -74,6 +74,9 @@ export const interviewsApi = {
     post<Interview>(token, `/interviews/${id}/outcome`, { expectedVersion, outcome }),
   read: (token: string, id: string, expectedVersion: number) =>
     post<void>(token, `/interviews/${id}/read`, { expectedVersion }),
+  /** Todas las citas de una postulación (para el contexto de la conversación). */
+  forApplication: (token: string, applicationId: string) =>
+    apiRequest<InterviewPage>(`/interviews?view=application&applicationId=${encodeURIComponent(applicationId)}`, { token }),
   history: (token: string, id: string) => apiRequest<InterviewEvent[]>(`/interviews/${id}/history`, { token }),
   /** Archivo .ics de la cita (texto iCalendar). */
   calendarFile: async (token: string, id: string): Promise<Blob> => {

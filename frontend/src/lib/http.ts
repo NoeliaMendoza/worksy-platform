@@ -8,13 +8,15 @@ type Options = {
   token?: string
   /** Cabeceras adicionales (p. ej., Idempotency-Key). */
   headers?: Record<string, string>
+  /** Opcional para contratos que devuelven metadatos públicos en cabeceras. */
+  onResponse?: (response: Response) => void
 }
 
 /**
  * Cliente JSON para /api/v1. Convierte los ProblemDetail en ApiError con su código estable,
  * y los fallos de red en ApiError(0, 'network').
  */
-export async function apiRequest<T>(path: string, { method = 'GET', body, token, headers: extra }: Options = {}): Promise<T> {
+export async function apiRequest<T>(path: string, { method = 'GET', body, token, headers: extra, onResponse }: Options = {}): Promise<T> {
   const isForm = body instanceof FormData
   const headers: Record<string, string> = { Accept: 'application/json, application/problem+json', ...extra }
   if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
@@ -32,6 +34,7 @@ export async function apiRequest<T>(path: string, { method = 'GET', body, token,
     throw new ApiError(0, 'network', 'No se pudo conectar con el servidor.')
   }
   if (response.ok) {
+    onResponse?.(response)
     return (response.status === 204 ? undefined : await response.json()) as T
   }
   let code = `http.${response.status}`

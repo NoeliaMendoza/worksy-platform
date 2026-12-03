@@ -141,7 +141,7 @@ describe('App', () => {
   it('una cuenta de candidato abre su resumen de Inicio al entrar a la aplicación', async () => {
     sessionAs('CANDIDATE', 'candidata@ejemplo.test')
     render(<App />)
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Inicio')
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Bienvenido a Worksy')
     const nav = screen.getAllByRole('navigation', { name: 'Principal' })[0]!
     expect(within(nav).getByRole('link', { name: 'Inicio' })).toHaveAttribute('aria-current', 'page')
     expect(within(nav).getByRole('link', { name: 'Mis postulaciones' })).toHaveAttribute('href', '/postulaciones')

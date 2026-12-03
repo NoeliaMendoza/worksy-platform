@@ -75,6 +75,17 @@ public class CvService {
         return documents.findByCandidate(actor.requireRole(Role.CANDIDATE));
     }
 
+    public void rename(Actor actor, UUID cvId, String name) {
+        UUID candidateId = actor.requireRole(Role.CANDIDATE);
+        String value = name == null ? "" : name.replaceAll("[\\p{Cc}\\p{Cf}]", "").strip();
+        if (value.isBlank() || value.codePointCount(0, value.length()) > 120) {
+            throw new DomainException("cv.name.invalid", "El nombre debe tener entre 1 y 120 caracteres");
+        }
+        if (!documents.rename(cvId, candidateId, value)) {
+            throw new DomainException("cv.not-found", "El CV no existe");
+        }
+    }
+
     public record ReadLink(URI url, Instant expiresAt) {
         @Override public String toString() { return "CvReadLink[redacted]"; }
     }

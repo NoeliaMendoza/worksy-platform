@@ -18,7 +18,8 @@ public record CvDocument(
         Status status,
         String language,
         Instant uploadedAt,
-        String originalName) {
+        String originalName,
+        String displayName) {
 
     /** Por ahora solo existe UPLOADED; el trabajador de preselección añadirá los siguientes estados. */
     public enum Status { UPLOADED }
@@ -42,7 +43,7 @@ public record CvDocument(
         UUID id = UUID.randomUUID();
         // Llave aleatoria: no revela quién es el candidato ni el nombre original del archivo.
         return new CvDocument(id, candidateId, "cv/" + id + ".pdf", file.sha256(), PdfFile.MIME, file.size(),
-                Status.UPLOADED, null, now, originalName);
+                Status.UPLOADED, null, now, originalName, null);
     }
 
     public boolean belongsTo(UUID userId) {

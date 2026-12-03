@@ -41,11 +41,14 @@ class CvDocumentJpaEntity {
     @Column(name = "original_name", length = 180)
     private String originalName;
 
+    @Column(name = "display_name", length = 120)
+    private String displayName;
+
     protected CvDocumentJpaEntity() {
     }
 
     CvDocumentJpaEntity(UUID id, UUID candidateId, String storageKey, String sha256, String mime, long sizeBytes,
-                        String status, String language, Instant uploadedAt, String originalName) {
+                        String status, String language, Instant uploadedAt, String originalName, String displayName) {
         this.id = id;
         this.candidateId = candidateId;
         this.storageKey = storageKey;
@@ -56,6 +59,7 @@ class CvDocumentJpaEntity {
         this.language = language;
         this.uploadedAt = uploadedAt;
         this.originalName = originalName;
+        this.displayName = displayName;
     }
 
     UUID getId() { return id; }
@@ -68,4 +72,5 @@ class CvDocumentJpaEntity {
     String getLanguage() { return language; }
     Instant getUploadedAt() { return uploadedAt; }
     String getOriginalName() { return originalName; }
+    String getDisplayName() { return displayName; }
 }

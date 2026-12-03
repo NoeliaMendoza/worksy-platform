@@ -5,7 +5,8 @@ import { ChoicePills } from '@/components/ui/choice-pills'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { MAX_CRITERIA, MAX_OPTIONS, newCriterion, criterionErrors, type CriterionDraft, type CriterionErrors } from './criterion-draft'
+import { MAX_CRITERIA, MAX_OPTIONS, newCriterion, criterionErrors, initialRequirement, type CriterionDraft, type CriterionErrors } from './criterion-draft'
+import type { RequirementSpec } from './api'
 import { kindLabel } from './labels'
 import { criterionTemplates, optionScore } from './criterion-templates'
 
@@ -45,7 +46,7 @@ export function CriteriaEditor({ value, onChange, disabled, showErrors }: Props)
         <p className="mt-1 text-sm text-ink-500">
           Define preguntas que puedan responderse con información del CV. El análisis orienta la revisión; no confirma por sí solo las habilidades de una persona.
         </p>
-        <p className="mt-2 text-xs leading-5 text-ink-700">Todos los criterios tienen el mismo peso. Su orden organiza la lectura y no cambia su importancia. La decisión de avanzar o descartar siempre corresponde a tu equipo.</p>
+        <p className="mt-2 text-xs leading-5 text-ink-700">Elige «Requisito ponderado» para definir la importancia, la evidencia y el carácter obligatorio de cada requisito. Si combinas tipos, las preguntas clásicas quedan como información complementaria.</p>
       </div>
 
       <div className="space-y-3 rounded-card border border-ink-100 bg-white p-4">
@@ -182,10 +183,13 @@ function CriterionCard({
         className="mt-4"
         legend="Tipo de respuesta"
         value={c.kind}
-        options={(['YES_NO', 'CHOICE'] as const).map((k) => ({ value: k, label: kindLabel[k] }))}
-        onChange={(kind) => onPatch({ kind })}
+        options={(['REQUIREMENT', 'YES_NO', 'CHOICE'] as const).map((k) => ({ value: k, label: kindLabel[k] }))}
+        onChange={(kind) => onPatch({ kind, requirement: c.requirement ?? { ...initialRequirement } })}
         disabled={disabled}
       />
+
+      {c.kind === 'REQUIREMENT' && <RequirementFields spec={c.requirement ?? initialRequirement} disabled={disabled}
+        error={errors.requirement} onChange={(requirement) => onPatch({ requirement })} />}
 
       {c.kind === 'YES_NO' && <p className="mt-3 rounded-lg bg-azure-50 p-3 text-xs leading-5 text-ink-700">Respuestas: «Sí» aporta 100 puntos y «No» aporta 0 a este criterio. Redacta la pregunta en positivo. Un «No» del análisis requiere revisión; no descarta a la persona automáticamente.</p>}
 
@@ -246,10 +250,39 @@ function CriterionCard({
         <summary className="min-h-6 cursor-pointer font-semibold text-ink-700">Ver configuración de evaluación</summary>
         <div className="mt-3 space-y-2 text-ink-700">
           <p className="break-words"><strong>Pregunta:</strong> {c.question.trim() || 'Pendiente de completar'}</p>
-          <ul className="space-y-1 text-xs">{(c.kind === 'YES_NO' ? ['Sí', 'No'] : c.options).map((option, i, all) => <li key={i} className="break-words">{option.trim() || `Opción ${i + 1} pendiente`}: {optionScore(i, all.length)} puntos</li>)}</ul>
-          <p className="text-xs leading-5">Es la configuración que se enviará al análisis, no una respuesta simulada. La compatibilidad global promedia las puntuaciones de los criterios; no representa una probabilidad de contratación.</p>
+          {c.kind === 'REQUIREMENT'
+            ? <p>Cumple (1), cumple parcialmente (0,5), no cumple (0) o sin evidencia suficiente. Este último estado queda pendiente y reduce la cobertura.</p>
+            : <ul className="space-y-1 text-xs">{(c.kind === 'YES_NO' ? ['Sí', 'No'] : c.options).map((option, i, all) => <li key={i} className="break-words">{option.trim() || `Opción ${i + 1} pendiente`}: {optionScore(i, all.length)} puntos</li>)}</ul>}
         </div>
       </details>
     </article>
   )
+}
+
+const competencyLabels: Record<RequirementSpec['competencyType'], string> = {
+  TECHNICAL: 'Técnica', EXPERIENCE: 'Experiencia', EDUCATION: 'Formación', CERTIFICATION: 'Certificación', LANGUAGE: 'Idioma', OTHER: 'Otra',
+}
+
+function RequirementFields({ spec, disabled, error, onChange }: {
+  spec: RequirementSpec; disabled?: boolean; error?: string; onChange: (s: RequirementSpec) => void
+}) {
+  const id = useId()
+  const update = (patch: Partial<RequirementSpec>) => onChange({ ...spec, ...patch })
+  return <fieldset disabled={disabled} className="mt-4 grid gap-3 sm:grid-cols-2">
+    <Field id={id + '-desc'} label="Descripción del requisito"><Textarea id={id + '-desc'} maxLength={500} value={spec.description}
+      onChange={(e) => update({ description: e.target.value })} /></Field>
+    <Field id={id + '-proof'} label="Evidencia necesaria"><Textarea id={id + '-proof'} maxLength={500} value={spec.evidenceRequired}
+      onChange={(e) => update({ evidenceRequired: e.target.value })} /></Field>
+    <Field id={id + '-type'} label="Tipo de competencia"><select id={id + '-type'} className="h-10 rounded-md border px-2" value={spec.competencyType}
+      onChange={(e) => update({ competencyType: e.target.value as RequirementSpec['competencyType'], minimumMonths: null })}>
+      {Object.entries(competencyLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select></Field>
+    <Field id={id + '-weight'} label="Peso relativo"><Input id={id + '-weight'} type="number" min={1} max={100} value={spec.weight || ''}
+      onChange={(e) => update({ weight: Number(e.target.value) })} /></Field>
+    {spec.competencyType === 'EXPERIENCE' && <Field id={id + '-months'} label="Meses mínimos (opcional)"><Input id={id + '-months'} type="number"
+      min={1} max={600} value={spec.minimumMonths ?? ''} onChange={(e) => update({ minimumMonths: e.target.value ? Number(e.target.value) : null })} /></Field>}
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={spec.required}
+      onChange={(e) => update({ required: e.target.checked })} />Obligatorio</label>
+    {error && <p role="alert" className="text-sm text-low-700">{error}</p>}
+  </fieldset>
 }

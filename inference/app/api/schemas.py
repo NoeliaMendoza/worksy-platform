@@ -40,11 +40,23 @@ class DecideRequest(BaseModel):
 
 class AnswerOut(BaseModel):
     choice: str | None = None
-    probability: float | None = None
-    score: float | None = None
+    probability: float | None = Field(default=None, ge=0, le=1,
+                                      description="Probabilidad asignada por el proveedor a la opción elegida.")
+    score: float | None = Field(default=None, ge=0, le=1, description="Puntuación normalizada para el criterio.")
 
 
 class DecideResponse(BaseModel):
     answers: dict[str, AnswerOut]
-    model_version: str
+    model_version: str = Field(min_length=1, max_length=64, pattern=r"^[ -~]+$")
     latency_ms: int
+
+
+class ProblemOut(BaseModel):
+    """ProblemDetail (RFC 7807) con dos extensiones: ``code`` estable y ``retryable``."""
+
+    type: str = "about:blank"
+    title: str
+    status: int
+    detail: str
+    code: str
+    retryable: bool

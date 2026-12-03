@@ -1,4 +1,4 @@
-import type { ConfidenceLevel, CriterionOutcome, Decision, DecisionFilter } from './types'
+import type { Assessment, ConfidenceLevel, CriterionOutcome, Decision, DecisionFilter } from './types'
 
 /** Textos visibles. Centralizados para que una acción se llame igual en todo el flujo. */
 
@@ -12,6 +12,11 @@ export const outcomeLabel: Record<CriterionOutcome, string> = {
   cumple: 'Cumple',
   parcial: 'Parcial',
   no_cumple: 'No cumple',
+  sin_evidencia: 'Sin evidencia suficiente',
+}
+
+export const assessmentOutcome: Record<Assessment, CriterionOutcome> = {
+  MET: 'cumple', PARTIAL: 'parcial', NOT_MET: 'no_cumple', UNKNOWN: 'sin_evidencia',
 }
 
 /** Verbo del botón (lo que hace la persona). */

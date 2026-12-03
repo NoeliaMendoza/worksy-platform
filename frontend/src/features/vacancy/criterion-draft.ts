@@ -1,4 +1,4 @@
-import type { CriterionKind } from './api'
+import type { CriterionKind, RequirementSpec } from './api'
 
 /** Criterio mientras se edita. `uid` solo sirve para React; la clave real (q1, q2…) la asigna la API. */
 export interface CriterionDraft {
@@ -7,9 +7,13 @@ export interface CriterionDraft {
   question: string
   kind: CriterionKind
   options: string[]
+  requirement?: RequirementSpec
 }
 
-export type CriterionErrors = { label?: string; question?: string; options?: string }
+export const initialRequirement: RequirementSpec = {
+  description: '', evidenceRequired: '', competencyType: 'EXPERIENCE', required: true, weight: 1, minimumMonths: null,
+}
+export type CriterionErrors = { label?: string; question?: string; options?: string; requirement?: string }
 export function criterionErrors(c: CriterionDraft): CriterionErrors {
   const errors: CriterionErrors = {}
   const length = (text: string) => [...text.trim()].length
@@ -20,6 +24,14 @@ export function criterionErrors(c: CriterionDraft): CriterionErrors {
     if (options.length < 2 || options.length > 6 || c.options.some((o) => length(o) < 1 || length(o) > 80)) {
       errors.options = 'Completa entre 2 y 6 opciones, de hasta 80 caracteres cada una.'
     } else if (new Set(options).size !== options.length) errors.options = 'Las opciones no pueden repetirse.'
+  }
+  if (c.kind === 'REQUIREMENT') {
+    const s = c.requirement
+    if (!s || !s.description.trim() || !s.evidenceRequired.trim() || !Number.isInteger(s.weight)
+        || s.weight < 1 || s.weight > 100 || (s.minimumMonths !== null &&
+          (!Number.isInteger(s.minimumMonths) || s.competencyType !== 'EXPERIENCE' || s.minimumMonths < 1 || s.minimumMonths > 600))) {
+      errors.requirement = 'Completa la descripción, la evidencia, el peso (1–100) y, si corresponde, los meses (1–600).'
+    }
   }
   return errors
 }

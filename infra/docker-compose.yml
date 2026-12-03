@@ -221,6 +221,12 @@ services:
       context: ../inference
     environment:
       LAYA_BASE_URL: ${LAYA_BASE_URL:-}
+      INFERENCE_PROVIDERS: ${INFERENCE_PROVIDERS-baseline,laya}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      JEV_BASE_URL: ${JEV_BASE_URL:-https://api.typesafe.ai}
+      JEV_MODEL: ${JEV_MODEL:-jev-1.14.0}
+      JEV_TIMEOUT_SECONDS: ${JEV_TIMEOUT_SECONDS:-4}
+      JEV_MAX_REQUESTS: ${JEV_MAX_REQUESTS:-1}
       LAYA_MODEL: ${LAYA_MODEL:-multilingual}
       LAYA_MODEL_VERSION: ${LAYA_MODEL_VERSION:-}
       LAYA_API_KEY: ${LAYA_API_KEY:-}

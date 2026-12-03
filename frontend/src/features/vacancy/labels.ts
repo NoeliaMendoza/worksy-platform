@@ -22,6 +22,7 @@ export const statusTone: Record<VacancyStatus, NonNullable<BadgeProps['tone']>> 
 export const kindLabel: Record<CriterionKind, string> = {
   YES_NO: 'Sí / No',
   CHOICE: 'Varias opciones',
+  REQUIREMENT: 'Requisito ponderado',
 }
 
 const dateFormat = new Intl.DateTimeFormat('es', { dateStyle: 'long' })

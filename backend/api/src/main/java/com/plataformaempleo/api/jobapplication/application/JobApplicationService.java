@@ -72,7 +72,7 @@ public class JobApplicationService {
     @Transactional
     public JobApplication apply(Actor actor, UUID vacancyId, UUID cvId) {
         UUID candidateId = actor.requireRole(Role.CANDIDATE);
-        Vacancy vacancy = vacancies.findById(vacancyId)
+        Vacancy vacancy = vacancies.findByIdForApplication(vacancyId)
                 .filter(v -> v.status() == Vacancy.Status.PUBLISHED)
                 .orElseThrow(JobApplicationService::vacancyNotFound);
         cvs.findById(cvId)

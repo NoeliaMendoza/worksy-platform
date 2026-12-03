@@ -1,6 +1,7 @@
 package com.plataformaempleo.api.vacancy.domain.model;
 
 import com.plataformaempleo.common.domain.DomainException;
+import com.plataformaempleo.common.domain.RequirementSpec;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -101,7 +102,7 @@ public record Vacancy(
                 if (c == null || c.kind() == null) {
                     throw new DomainException("vacancy.criterion.invalid", "Indica el tipo de cada criterio");
                 }
-                keyed.add(new Criterion("q" + (i + 1), c.label(), c.question(), c.kind(), c.options()));
+                keyed.add(new Criterion("q" + (i + 1), c.label(), c.question(), c.kind(), c.options(), c.requirement()));
             }
             return new Content(title, description, location, modality, keyed);
         }
@@ -117,6 +118,9 @@ public record Vacancy(
     }
 
     /** Criterio tal como llega, antes de asignarle su clave. */
-    public record CriterionInput(String label, String question, Criterion.Kind kind, List<String> options) {
+    public record CriterionInput(String label, String question, Criterion.Kind kind, List<String> options, RequirementSpec requirement) {
+        public CriterionInput(String label, String question, Criterion.Kind kind, List<String> options) {
+            this(label, question, kind, options, null);
+        }
     }
 }

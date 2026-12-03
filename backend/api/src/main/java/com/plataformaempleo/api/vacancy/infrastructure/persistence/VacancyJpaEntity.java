@@ -1,5 +1,7 @@
 package com.plataformaempleo.api.vacancy.infrastructure.persistence;
 
+import com.plataformaempleo.common.domain.RequirementSpec;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -83,7 +85,7 @@ class VacancyJpaEntity {
     }
 
     /** Criterio tal como se guarda en la columna JSONB. */
-    record CriterionJson(String key, String label, String question, String kind, List<String> options) {
+    record CriterionJson(String key, String label, String question, String kind, List<String> options, RequirementSpec requirement) {
     }
 
     UUID getId() { return id; }

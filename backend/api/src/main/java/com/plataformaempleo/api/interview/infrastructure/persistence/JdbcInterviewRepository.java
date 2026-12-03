@@ -111,6 +111,11 @@ class JdbcInterviewRepository implements InterviewRepository {
                 where += " and i.status = 'CANCELLED'";
                 order = "i.starts_at desc, i.id desc";
             }
+            case application -> {
+                where += " and i.application_id = ?";
+                args.add(q.applicationId());
+                order = "i.starts_at asc, i.id asc";
+            }
             case range -> {
                 where += " and i.starts_at >= ? and i.starts_at < ?";
                 args.add(Timestamp.from(q.from()));

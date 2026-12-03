@@ -1,6 +1,7 @@
 package com.plataformaempleo.worker.screening.application;
 
 import com.plataformaempleo.worker.screening.domain.model.Decision;
+import com.plataformaempleo.worker.screening.domain.model.CvEvidence;
 import com.plataformaempleo.worker.screening.domain.model.ScreeningContext;
 import com.plataformaempleo.worker.screening.domain.model.ScreeningFailure;
 import com.plataformaempleo.worker.screening.domain.model.ScreeningOutcome;
@@ -89,6 +90,7 @@ public class ScreeningProcessor {
     }
 
     private ScreeningOutcome analyze(ScreeningContext context) {
+        requireConsent(context.requestId());
         String text = extractor.extract(files.read(context.cvStorageKey())).strip();
         if (text.isEmpty()) {
             throw ScreeningFailure.permanent("PDF_NO_TEXT", "El PDF no tiene texto extraíble (¿escaneado?)");
@@ -96,11 +98,18 @@ public class ScreeningProcessor {
         if (text.length() > MAX_TEXT_CHARS) {
             throw ScreeningFailure.permanent("CV_TEXT_TOO_LONG", "El CV supera el límite de texto para el análisis; revisa el documento manualmente");
         }
+        var evidence = CvEvidence.collect(text, context.criteria());
+        requireConsent(context.requestId());
         Decision decision = decisions.decide(context.provider(), text, context.jobDescription(), context.criteria());
         try {
-            return ScreeningOutcome.of(context.criteria(), decision, reviewThreshold).withEvidence(text, context.criteria());
+            return ScreeningOutcome.evaluate(context.criteria(), decision, reviewThreshold, evidence, context.provider());
         } catch (IllegalArgumentException e) {
             throw ScreeningFailure.permanent("INFERENCE_INVALID_RESPONSE", "Respuesta del proveedor incompleta");
+        }
+    }
+    private void requireConsent(UUID requestId) {
+        if (!store.hasConsent(requestId)) {
+            throw ScreeningFailure.permanent("CONSENT_REVOKED", "El CV ya no está autorizado para el análisis");
         }
     }
 }

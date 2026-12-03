@@ -242,6 +242,7 @@ class WorkerScreeningIntegrationTest {
                 admin, "admin-" + admin + "@ejemplo.test", company, now);
         jdbc.update("insert into users (id, email, password_hash, role, created_at) values (?, ?, 'h', 'CANDIDATE', ?)",
                 candidate, "cand-" + candidate + "@ejemplo.test", now);
+        jdbc.update("insert into candidate_profiles(user_id, consent_share, updated_at) values (?, true, ?)", candidate, now);
         jdbc.update("""
                 insert into vacancies (id, company_id, created_by, title, description, location, modality, status, criteria,
                                        created_at, updated_at, published_at)

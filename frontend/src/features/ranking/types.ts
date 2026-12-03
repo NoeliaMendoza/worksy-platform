@@ -10,7 +10,8 @@ export type ConfidenceLevel = 'alta' | 'media' | 'baja'
 export type Decision = 'preseleccionado' | 'en_espera' | 'descartado'
 
 /** Resultado de un criterio de la vacante según la evidencia encontrada en el CV. */
-export type CriterionOutcome = 'cumple' | 'parcial' | 'no_cumple'
+export type CriterionOutcome = 'cumple' | 'parcial' | 'no_cumple' | 'sin_evidencia'
+export type Assessment = 'MET' | 'PARTIAL' | 'NOT_MET' | 'UNKNOWN'
 
 export interface TextEvidence {
   method: string
@@ -23,6 +24,7 @@ export interface CriterionAnswer {
   /** Respuesta corta del modelo, p. ej. "Sí" o "3 a 5 años". */
   answer: string
   outcome: CriterionOutcome
+  probability?: number | null
   /** Fragmento de los datos de ejemplo; el ranking real usa evidenceDetails. */
   evidence: string
   /** Coincidencias del texto extraído; no demuestran que la respuesta sea correcta. */
@@ -32,6 +34,7 @@ export interface CriterionAnswer {
 }
 
 export interface Criterion {
+  requirement?: import('@/features/vacancy/api').RequirementSpec | null
   id: string
   /** Nombre corto para la tira de evidencia. */
   label: string
@@ -48,7 +51,12 @@ export interface RankedCandidate {
   location: string
   receivedLabel: string
   /** Compatibilidad entre el CV y la vacante, de 0 a 100. */
-  score: number
+  score: number | null
+  formulaVersion?: string
+  coverage?: number | null
+  requiredPending?: number | null
+  evaluatedAt?: string | null
+  model?: string
   confidence: ConfidenceLevel
   answers: CriterionAnswer[]
   decision: Decision | null

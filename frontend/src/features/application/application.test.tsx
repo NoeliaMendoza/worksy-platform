@@ -90,29 +90,30 @@ describe('ApplyPanel', () => {
       'GET /api/v1/candidates/me/consents': () => json(200, consents(false)),
       'GET /api/v1/candidates/me/applications': () => json(200, []),
     })
-    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" companyName="Andina Cargo" />))
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
 
     expect(await screen.findByRole('button', { name: 'Subir mi CV' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Postular' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Postularme' })).not.toBeInTheDocument()
   })
 
   it('pide el permiso en el mismo lugar y luego postula con el CV elegido', async () => {
     let applied = false
     routes({
-      'GET /api/v1/candidates/me/cv': () => json(200, [cv('cv-2', '2026-11-11T16:00:00Z'), cv('cv-1')]),
+      'GET /api/v1/candidates/me/cv': () => json(200, [{ ...cv('cv-2', '2026-11-11T16:00:00Z'), displayName: 'Perfil de datos' }, { ...cv('cv-1'), displayName: 'Perfil backend' }]),
       'GET /api/v1/candidates/me/consents': () => json(200, consents(false)),
       'GET /api/v1/candidates/me/applications': () => json(200, applied ? [{ ...mine(), cvId: 'cv-1' }] : []),
       'PUT /api/v1/candidates/me/consents': () => json(200, { ...consents(true), updatedAt: '2026-11-11T16:00:00Z' }),
       'POST /api/v1/vacancies/v-1/applications': () => {
         applied = true
-        return json(201, { id: 'a-1' })
+        return json(201, { id: 'a-1', vacancyId: 'v-1', cvId: 'cv-1', appliedAt: '2026-11-11T16:00:00Z' })
       },
     })
     const user = userEvent.setup()
-    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" companyName="Andina Cargo" />))
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
 
     // Sin marcar el permiso no se envía nada.
-    await user.click(await screen.findByRole('button', { name: 'Postular' }))
+    await user.click(await screen.findByRole('button', { name: 'Postularme' }))
+    await user.click(screen.getByRole('button', { name: 'Revisar postulación' }))
     expect(screen.getByRole('alert')).toHaveTextContent('permite que Andina Cargo vea tu CV')
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toBe(false)
 
@@ -120,7 +121,12 @@ describe('ApplyPanel', () => {
     expect(radios[0]).toBeChecked()
     await user.click(radios[1]!)
     await user.click(screen.getByRole('checkbox', { name: /Permito que las empresas/ }))
-    await user.click(screen.getByRole('button', { name: 'Postular' }))
+    await user.click(screen.getByRole('button', { name: 'Revisar postulación' }))
+    expect(screen.getByLabelText('Confirmar postulación')).toHaveTextContent('Perfil backend')
+    expect(screen.getByLabelText('Confirmar postulación')).toHaveTextContent('Andina Cargo')
+    expect(calls('POST /api/v1/vacancies/v-1/applications')).toHaveLength(0)
+    expect(calls('PUT /api/v1/candidates/me/consents')).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Confirmar postulación' }))
 
     expect(await screen.findByText(/Te postulaste el/)).toBeInTheDocument()
     expect(JSON.parse(calls('PUT /api/v1/candidates/me/consents')[0]![1].body as string)).toEqual({
@@ -128,6 +134,7 @@ describe('ApplyPanel', () => {
       githubLink: false,
     })
     expect(JSON.parse(calls('POST /api/v1/vacancies/v-1/applications')[0]![1].body as string)).toEqual({ cvId: 'cv-1' })
+    expect(calls('GET /api/v1/candidates/me/applications')).toHaveLength(1)
   })
 
   it('con el permiso ya dado no lo vuelve a pedir', async () => {
@@ -136,9 +143,10 @@ describe('ApplyPanel', () => {
       'GET /api/v1/candidates/me/consents': () => json(200, consents(true)),
       'GET /api/v1/candidates/me/applications': () => json(200, []),
     })
-    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" companyName="Andina Cargo" />))
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
 
-    expect(await screen.findByText(/Te postulas con tu CV subido el/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Postularme' }))
+    expect(screen.getByText(/CV seleccionado:/)).toBeInTheDocument()
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
@@ -150,15 +158,56 @@ describe('ApplyPanel', () => {
       'DELETE /api/v1/candidates/me/applications/a-1': () => new Response(null, { status: 204 }),
     })
     const user = userEvent.setup()
-    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" companyName="Andina Cargo" />))
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
 
     await user.click(await screen.findByRole('button', { name: 'Retirar postulación' }))
     expect(screen.getByText('La empresa dejará de ver tu postulación.')).toBeInTheDocument()
     expect(calls('DELETE /api/v1/candidates/me/applications/a-1')).toHaveLength(0)
 
     await user.click(screen.getByRole('button', { name: 'Retirar postulación' }))
-    expect(await screen.findByRole('button', { name: 'Postular' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Postularme' })).toBeInTheDocument()
     expect(calls('DELETE /api/v1/candidates/me/applications/a-1')).toHaveLength(1)
+  })
+
+  it('muestra el seguimiento de una postulación existente sin depender de la consulta del CV', async () => {
+    routes({ 'GET /api/v1/candidates/me/applications': () => json(200, [mine()]) })
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
+    expect(await screen.findByRole('link', { name: 'Ver mi postulación' })).toHaveAttribute('href', '/postulaciones?postulacion=a-1')
+    expect(calls('GET /api/v1/candidates/me/cv')).toHaveLength(0)
+    expect(calls('GET /api/v1/candidates/me/consents')).toHaveLength(0)
+  })
+
+  it('si otra sesión ya postuló, recupera la postulación sin volver a enviarla', async () => {
+    let applied = false
+    routes({
+      'GET /api/v1/candidates/me/applications': () => json(200, applied ? [mine()] : []),
+      'GET /api/v1/candidates/me/cv': () => json(200, [cv('cv-1')]),
+      'GET /api/v1/candidates/me/consents': () => json(200, consents(true)),
+      'POST /api/v1/vacancies/v-1/applications': () => { applied = true; return json(409, { code: 'application.duplicate', detail: 'Ya te postulaste' }) },
+    })
+    const user = userEvent.setup()
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
+    await user.click(await screen.findByRole('button', { name: 'Postularme' }))
+    await user.click(screen.getByRole('button', { name: 'Revisar postulación' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar postulación' }))
+    expect(await screen.findByRole('link', { name: 'Ver mi postulación' })).toHaveAttribute('href', '/postulaciones?postulacion=a-1')
+    expect(calls('POST /api/v1/vacancies/v-1/applications')).toHaveLength(1)
+  })
+
+  it('explica si la vacante deja de estar disponible al confirmar', async () => {
+    routes({
+      'GET /api/v1/candidates/me/applications': () => json(200, []),
+      'GET /api/v1/candidates/me/cv': () => json(200, [cv('cv-1')]),
+      'GET /api/v1/candidates/me/consents': () => json(200, consents(true)),
+      'POST /api/v1/vacancies/v-1/applications': () => json(404, { code: 'vacancy.not-found', detail: 'No existe' }),
+    })
+    const user = userEvent.setup()
+    render(as('CANDIDATE', <ApplyPanel vacancyId="v-1" vacancyTitle="Backend" companyName="Andina Cargo" />))
+    await user.click(await screen.findByRole('button', { name: 'Postularme' }))
+    await user.click(screen.getByRole('button', { name: 'Revisar postulación' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar postulación' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('ya no está disponible')
+    expect(screen.queryByText(/Te postulaste el/)).not.toBeInTheDocument()
   })
 })
 

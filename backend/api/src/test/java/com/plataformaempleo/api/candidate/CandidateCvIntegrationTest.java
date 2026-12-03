@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
@@ -80,6 +81,38 @@ class CandidateCvIntegrationTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @LocalServerPort
+    private int port;
+
+    @Test
+    void renombrarNoAlteraPdfNiPermiteAccesoAOtroCandidato() throws Exception {
+        String owner = candidate();
+        String other = candidate();
+        byte[] pdf = SyntheticPdf.of("rename-" + UUID.randomUUID());
+        var inspected = multipart("/api/v1/candidates/me/cv/inspection", owner, pdf);
+        assertThat(inspected.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(inspected.getHeaders().getCacheControl()).contains("no-store");
+        assertThat(json.readTree(inspected.getBody()).asText()).isEqualTo("NO_TEXT");
+        assertThat(multipart("/api/v1/candidates/me/cv/inspection", null, pdf).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String id = json.readTree(upload(owner, pdf).getBody()).get("id").asText();
+        var client = java.net.http.HttpClient.newHttpClient();
+        var uri = URI.create("http://localhost:" + port + "/api/v1/candidates/me/cv/" + id);
+        var body = java.net.http.HttpRequest.BodyPublishers.ofString("{\"displayName\":\"Backend Java\"}");
+        var denied = client.send(java.net.http.HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + other)
+                .header("Content-Type", "application/json").method("PATCH", body).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertThat(denied.statusCode()).isEqualTo(404);
+        var renamed = client.send(java.net.http.HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + owner)
+                .header("Content-Type", "application/json").method("PATCH", java.net.http.HttpRequest.BodyPublishers.ofString("{\"displayName\":\"Backend Java\"}")).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertThat(renamed.statusCode()).isEqualTo(204);
+        var row = json.readTree(send(HttpMethod.GET, "/api/v1/candidates/me/cv", null, owner).getBody()).get(0);
+        assertThat(row.get("displayName").asText()).isEqualTo("Backend Java");
+        assertThat(row.get("originalName").asText()).isEqualTo("cv-sintetico.pdf");
+        assertThat(objectKeys()).contains("cv/" + id + ".pdf");
+        var corrupted = upload(owner, "%PDF-1.7 roto".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        assertThat(corrupted.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(code(corrupted)).isEqualTo("cv.file.unreadable");
+    }
 
     @Test
     void subirListarYEliminarGuardaElPdfEnMinioYNoEnLaBaseDeDatos() throws Exception {
@@ -272,6 +305,10 @@ class CandidateCvIntegrationTest {
     }
 
     private ResponseEntity<String> upload(String bearer, byte[] content) {
+        return multipart("/api/v1/candidates/me/cv", bearer, content);
+    }
+
+    private ResponseEntity<String> multipart(String path, String bearer, byte[] content) {
         var parts = new LinkedMultiValueMap<String, Object>();
         parts.add("file", new ByteArrayResource(content) {
             @Override
@@ -285,7 +322,7 @@ class CandidateCvIntegrationTest {
         if (bearer != null) {
             headers.setBearerAuth(bearer);
         }
-        return http.exchange("/api/v1/candidates/me/cv", HttpMethod.POST, new HttpEntity<>(parts, headers), String.class);
+        return http.exchange(path, HttpMethod.POST, new HttpEntity<>(parts, headers), String.class);
     }
 
     private ResponseEntity<String> send(HttpMethod method, String path, Object body, String bearer) {

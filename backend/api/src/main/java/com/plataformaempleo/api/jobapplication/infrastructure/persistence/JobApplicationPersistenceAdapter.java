@@ -3,10 +3,12 @@ package com.plataformaempleo.api.jobapplication.infrastructure.persistence;
 import com.plataformaempleo.api.candidate.domain.port.out.CvUsage;
 import com.plataformaempleo.api.jobapplication.domain.model.JobApplication;
 import com.plataformaempleo.api.jobapplication.domain.port.out.JobApplicationRepository;
+import com.plataformaempleo.common.domain.DomainException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -25,8 +27,18 @@ class JobApplicationPersistenceAdapter implements JobApplicationRepository, CvUs
     @Override
     @Transactional
     public JobApplication save(JobApplication a) {
-        return toDomain(jpa.saveAndFlush(
-                new JobApplicationJpaEntity(a.id(), a.vacancyId(), a.candidateId(), a.cvId(), a.appliedAt())));
+        try {
+            return toDomain(jpa.saveAndFlush(
+                    new JobApplicationJpaEntity(a.id(), a.vacancyId(), a.candidateId(), a.cvId(), a.appliedAt())));
+        } catch (DataIntegrityViolationException error) {
+            for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+                if (cause instanceof org.hibernate.exception.ConstraintViolationException violation
+                        && "ux_applications_vacancy_candidate".equalsIgnoreCase(violation.getConstraintName())) {
+                    throw new DomainException("application.duplicate", "Ya te postulaste a esta vacante");
+                }
+            }
+            throw error;
+        }
     }
 
     @Override

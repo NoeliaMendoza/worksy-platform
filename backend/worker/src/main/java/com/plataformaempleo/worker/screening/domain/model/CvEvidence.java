@@ -15,14 +15,16 @@ import java.util.HashSet;
 import java.util.regex.Pattern;
 
 /** Coincidencias léxicas del texto extraído, independientes de lo que responda el modelo. */
-public record CvEvidence(String method, String sourceTextSha256, Map<String, List<Snippet>> snippets) {
+public record CvEvidence(String method, String sourceTextSha256, Map<String, List<Snippet>> snippets, Set<String> incomplete) {
     public static final String METHOD = "label-terms-v1";
+    public static final String REQUIREMENT_METHOD = "criterion-passages-v2";
     public static final int MAX_SNIPPETS = 3;
     public static final int MAX_SNIPPET_CHARS = 480;
     private static final int CONTEXT = 140;
     private static final int MAX_MATCH_SPAN = 160;
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}]*[+#]*");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
+    private static final Pattern CLAUSE = Pattern.compile("[^;\\r\\n]+?(?:[.!?](?=\\s|$)|(?=[;\\r\\n]|$))");
     private static final Set<String> GENERIC = Set.of(
             "de", "del", "el", "la", "los", "las", "en", "con", "sin", "y", "o", "un", "una", "para", "por",
             "experiencia", "profesional", "profesionales", "anos", "ano", "nivel", "dominio", "conocimiento",
@@ -45,16 +47,24 @@ public record CvEvidence(String method, String sourceTextSha256, Map<String, Lis
     }
 
     private record Token(String value, int start, int end) { }
+    private record Passage(Snippet excerpt, Set<String> terms) { }
+
+    public CvEvidence(String method, String sourceTextSha256, Map<String, List<Snippet>> snippets) {
+        this(method, sourceTextSha256, snippets, Set.of());
+    }
 
     public CvEvidence {
         Map<String, List<Snippet>> copy = new HashMap<>();
         snippets.forEach((key, value) -> copy.put(key, List.copyOf(value)));
         snippets = Map.copyOf(copy);
+        incomplete = Set.copyOf(incomplete);
     }
 
     public static CvEvidence collect(String text, List<Criterion> criteria) {
         List<Token> tokens = tokens(text);
         Map<String, List<Snippet>> evidence = new HashMap<>();
+        var incomplete = new HashSet<String>();
+        var passages = criteria.stream().anyMatch(c -> c.requirement() != null) ? passages(text) : List.<Passage>of();
         for (Criterion criterion : criteria) {
             Set<String> terms = new HashSet<>();
             if (criterion.label() != null) {
@@ -64,9 +74,34 @@ public record CvEvidence(String method, String sourceTextSha256, Map<String, Lis
                     }
                 }
             }
-            evidence.put(criterion.key(), find(text, tokens, terms));
+            if (criterion.requirement() == null) {
+                evidence.put(criterion.key(), find(text, tokens, terms));
+            } else {
+                var excerpts = new ArrayList<Snippet>();
+                for (var passage : passages) {
+                    if (terms.isEmpty() || !passage.terms().containsAll(terms)) continue;
+                    if (passage.excerpt() == null || excerpts.size() == MAX_SNIPPETS) incomplete.add(criterion.key());
+                    else excerpts.add(passage.excerpt());
+                }
+                evidence.put(criterion.key(), excerpts);
+            }
         }
-        return new CvEvidence(METHOD, fingerprint(text), evidence);
+        return new CvEvidence(METHOD, fingerprint(text), evidence, incomplete);
+    }
+
+    private static List<Passage> passages(String text) {
+        List<Passage> result = new ArrayList<>();
+        // Conserva las posiciones UTF-16 originales. No se construyen citas con texto del modelo.
+        var clause = CLAUSE.matcher(text);
+        while (clause.find()) {
+            int start = clause.start(), end = clause.end();
+            while (start < end && Character.isWhitespace(text.charAt(start))) start++;
+            if (start == end) continue;
+            String passage = text.substring(start, end);
+            var terms = tokens(passage).stream().map(Token::value).collect(java.util.stream.Collectors.toSet());
+            result.add(new Passage(end - start <= MAX_SNIPPET_CHARS ? new Snippet(passage, start, end) : null, terms));
+        }
+        return List.copyOf(result);
     }
 
     public List<Snippet> forCriterion(String key) {

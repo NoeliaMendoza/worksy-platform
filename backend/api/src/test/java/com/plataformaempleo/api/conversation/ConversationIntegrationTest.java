@@ -150,9 +150,11 @@ class ConversationIntegrationTest {
         var blocked = send(HttpMethod.POST, messages, Map.of("body", "¿Sigues interesada?"), admin.token());
         assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(code(blocked)).isEqualTo("access.cv-not-shared");
-        assertThat(body(send(HttpMethod.GET, messages, null, admin.token())).get("canWrite").asBoolean()).isFalse();
-        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations", null, admin.token())).get(0)
-                .get("candidateEmail").isNull()).isTrue();
+        // M8: sin permiso, la empresa tampoco lee la conversación ni la ve en su bandeja; la persona sí.
+        var hidden = send(HttpMethod.GET, messages, null, admin.token());
+        assertThat(hidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations", null, admin.token()))).isEmpty();
+        assertThat(body(send(HttpMethod.GET, messages, null, ana.token())).get("messages")).hasSize(1);
 
         // Vacío, demasiado largo o sin cuerpo: 400.
         assertThat(code(send(HttpMethod.POST, messages, Map.of("body", "   "), ana.token())))
@@ -195,6 +197,120 @@ class ConversationIntegrationTest {
         assertThat(older.get("messages")).hasSize(5);
         assertThat(older.get("hasMore").asBoolean()).isFalse();
         assertThat(older.get("messages").get(0).get("body").asText()).isEqualTo("Mensaje 0");
+    }
+
+    @Test
+    void reenviarElMismoMensajeNoDuplicaYHayUnLimiteDeFrecuencia() throws Exception {
+        Account admin = companyAdmin("Empresa E");
+        Account ana = candidate();
+        share(ana, true);
+        String applicationId = applyTo(publishedVacancy(admin, "Vacante E"), ana);
+        String messages = "/api/v1/applications/" + applicationId + "/messages";
+        UUID clientId = UUID.randomUUID();
+        // M1: doble clic o reintento con el mismo id: un solo mensaje y un solo aviso.
+        var first = send(HttpMethod.POST, messages, Map.of("body", "Hola", "clientMessageId", clientId), admin.token());
+        var again = send(HttpMethod.POST, messages, Map.of("body", "Hola", "clientMessageId", clientId), admin.token());
+        assertThat(body(first).get("id")).isEqualTo(body(again).get("id"));
+        assertThat(jdbc.queryForObject("select count(*) from application_messages where application_id = ?", Integer.class,
+                UUID.fromString(applicationId))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id = ? and event_type = 'message.sent'",
+                Integer.class, UUID.fromString(applicationId))).isEqualTo(1);
+        // El mismo id usado en otra conversación no revela ni mueve el mensaje.
+        String other = applyTo(publishedVacancy(admin, "Vacante E2"), ana);
+        assertThat(send(HttpMethod.POST, "/api/v1/applications/" + other + "/messages", Map.of("body", "Hola", "clientMessageId", clientId),
+                admin.token()).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // M6: como mucho 10 mensajes cada 30 segundos.
+        for (int i = 0; i < 9; i++) {
+            assertThat(send(HttpMethod.POST, messages, Map.of("body", "Mensaje " + i), admin.token()).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        }
+        var limited = send(HttpMethod.POST, messages, Map.of("body", "Uno más"), admin.token());
+        assertThat(limited.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(code(limited)).isEqualTo("message.rate-limited");
+    }
+
+    @Test
+    void paginaSinPerderMensajesDelMismoInstanteYRecuperaLoNuevoTrasReconectar() throws Exception {
+        Account admin = companyAdmin("Empresa F");
+        Account ana = candidate();
+        share(ana, true);
+        String applicationId = applyTo(publishedVacancy(admin, "Vacante F"), ana);
+        UUID adminId = jdbc.queryForObject("select id from users where email = ?", UUID.class, admin.email());
+        Instant at = Instant.parse("2026-11-02T09:00:00Z");
+        // M3: 100 mensajes, varios en el mismo instante.
+        for (int i = 0; i < 100; i++) {
+            jdbc.update("insert into application_messages (id, application_id, sender_id, from_candidate, body, sent_at) values (?, ?, ?, false, ?, ?)",
+                    UUID.randomUUID(), UUID.fromString(applicationId), adminId, "M" + i, Timestamp.from(at.plusSeconds(i / 3)));
+        }
+        String messages = "/api/v1/applications/" + applicationId + "/messages";
+        var seen = new java.util.HashSet<String>();
+        String before = null;
+        boolean more = true;
+        while (more) {
+            JsonNode page = body(send(HttpMethod.GET, messages + (before == null ? "" : "?before=" + before), null, ana.token()));
+            page.get("messages").forEach(m -> seen.add(m.get("id").asText()));
+            more = page.get("hasMore").asBoolean();
+            before = page.get("messages").get(0).get("cursor").asText();
+        }
+        assertThat(seen).hasSize(100);
+
+        // M4: tras reconectar se pide lo posterior al último mensaje visto, sin huecos.
+        JsonNode latest = body(send(HttpMethod.GET, messages, null, ana.token()));
+        String lastCursor = latest.get("messages").get(49).get("cursor").asText();
+        for (int i = 0; i < 3; i++) send(HttpMethod.POST, messages, Map.of("body", "Nuevo " + i), admin.token());
+        JsonNode caught = body(send(HttpMethod.GET, messages + "?after=" + lastCursor, null, ana.token()));
+        assertThat(caught.get("messages")).hasSize(3);
+        assertThat(caught.get("messages").get(0).get("body").asText()).isEqualTo("Nuevo 0");
+        assertThat(caught.get("hasMore").asBoolean()).isFalse();
+        assertThat(send(HttpMethod.GET, messages + "?before=no-es-un-cursor", null, ana.token()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void leidoHastaElMensajeVistoYLaEmpresaVeHastaDondeLeyoLaPersona() throws Exception {
+        Account admin = companyAdmin("Empresa G");
+        Account ana = candidate();
+        share(ana, true);
+        String applicationId = applyTo(publishedVacancy(admin, "Vacante G"), ana);
+        String messages = "/api/v1/applications/" + applicationId + "/messages";
+        String seenId = body(send(HttpMethod.POST, messages, Map.of("body", "Primero"), admin.token())).get("id").asText();
+        send(HttpMethod.POST, messages, Map.of("body", "Segundo, aún no visto"), admin.token());
+        // M2: Ana vio solo el primero: el segundo sigue sin leer.
+        assertThat(send(HttpMethod.POST, messages + "/read", Map.of("upToMessageId", seenId), ana.token()).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations/unread-count", null, ana.token())).get("unread").asLong()).isEqualTo(1);
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations?filter=unread", null, ana.token()))).hasSize(1);
+        JsonNode page = body(send(HttpMethod.GET, messages, null, admin.token()));
+        assertThat(page.get("peerRead").get("messageId").asText()).isEqualTo(seenId);
+        // Marcar un mensaje anterior no hace retroceder la lectura; un id ajeno da 404.
+        assertThat(send(HttpMethod.POST, messages + "/read", Map.of("upToMessageId", UUID.randomUUID()), ana.token()).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        send(HttpMethod.POST, messages + "/read", null, ana.token());
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations/unread-count", null, ana.token())).get("unread").asLong()).isZero();
+        send(HttpMethod.POST, messages + "/read", Map.of("upToMessageId", seenId), ana.token());
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations/unread-count", null, ana.token())).get("unread").asLong()).isZero();
+        // Ana responde: para la empresa queda «por responder» y aparece con la búsqueda.
+        send(HttpMethod.POST, messages, Map.of("body", "Gracias"), ana.token());
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations?filter=awaiting", null, admin.token()))).hasSize(1);
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations?filter=awaiting", null, ana.token()))).isEmpty();
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations?q=vacante g", null, admin.token()))).hasSize(1);
+        assertThat(body(send(HttpMethod.GET, "/api/v1/conversations?q=otra cosa", null, admin.token()))).isEmpty();
+    }
+
+    @Test
+    void conElProcesoCerradoLaConversacionQuedaArchivada() throws Exception {
+        Account admin = companyAdmin("Empresa H");
+        Account ana = candidate();
+        share(ana, true);
+        String applicationId = applyTo(publishedVacancy(admin, "Vacante H"), ana);
+        String messages = "/api/v1/applications/" + applicationId + "/messages";
+        send(HttpMethod.POST, messages, Map.of("body", "Hola"), admin.token());
+        jdbc.update("update applications set stage = 'REJECTED' where id = ?", UUID.fromString(applicationId));
+        // M7: se puede leer, no escribir.
+        JsonNode page = body(send(HttpMethod.GET, messages, null, ana.token()));
+        assertThat(page.get("closed").asBoolean()).isTrue();
+        assertThat(page.get("canWrite").asBoolean()).isFalse();
+        var blocked = send(HttpMethod.POST, messages, Map.of("body", "¿Sigue abierto?"), ana.token());
+        assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(code(blocked)).isEqualTo("message.closed");
+        assertThat(send(HttpMethod.POST, messages, Map.of("body", "Gracias"), admin.token()).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     }
 
     // ---- utilidades ----
